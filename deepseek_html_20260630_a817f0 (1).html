@@ -1,0 +1,3028 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Картограф сознания</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        /* ===== Стили (обновлены для корректного отображения) ===== */
+        * { box-sizing: border-box; }
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            background: #f1f5f9;
+            color: #1e293b;
+            margin: 0;
+            padding: 0;
+        }
+        .fade-in { animation: fadeIn 0.3s ease; }
+        @keyframes fadeIn { from { opacity:0; transform:scale(0.95); } to { opacity:1; transform:scale(1); } }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+        #map-container {
+            position: relative;
+            width: 100%;
+            min-height: 300px;
+            max-height: 1200px;
+            background: #eef2f6;
+            border-radius: 2rem;
+            border: 2px solid #cbd5e1;
+            overflow: hidden;
+            user-select: none;
+            touch-action: none;
+            transition: height 0.1s ease;
+        }
+
+        .zone {
+            position: absolute;
+            left: 0;
+            right: 0;
+            padding: 6px 10px;
+            font-size: 9px;
+            font-weight: 800;
+            color: #475569;
+            letter-spacing: 0.05em;
+            pointer-events: none;
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            overflow: hidden;
+        }
+        .zone-future { background: rgba(251, 191, 36, 0.05); border-bottom: 2px solid #f59e0b; }
+        .zone-present { background: rgba(34, 197, 94, 0.08); border-bottom: 2px solid #22c55e; border-top: 2px solid #22c55e; }
+        .zone-past { background: rgba(59, 130, 242, 0.05); }
+        .zone-label {
+            background: rgba(255,255,255,0.7);
+            backdrop-filter: blur(4px);
+            padding: 2px 10px;
+            border-radius: 999px;
+            border: 1px solid #e2e8f0;
+            font-weight: 900;
+            font-size: 8px;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            color: #1e293b;
+            pointer-events: none;
+            white-space: nowrap;
+        }
+
+        .zone-divider {
+            position: absolute;
+            left: 0;
+            right: 0;
+            height: 6px;
+            cursor: ns-resize;
+            z-index: 30;
+            background: transparent;
+            transition: background 0.2s;
+        }
+        .zone-divider:hover { background: rgba(99, 102, 241, 0.2); }
+        .zone-divider::after {
+            content: '';
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            transform: translate(-50%, -50%);
+            width: 30px;
+            height: 4px;
+            border-radius: 4px;
+            background: #94a3b8;
+            opacity: 0.6;
+        }
+        .zone-divider:hover::after { background: #6366f1; opacity: 1; }
+        .zone-divider.active { background: rgba(99, 102, 241, 0.3); }
+
+        .resize-handle {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            height: 12px;
+            cursor: ns-resize;
+            z-index: 35;
+            background: transparent;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .resize-handle::before {
+            content: '⤵';
+            font-size: 14px;
+            color: #94a3b8;
+            opacity: 0.5;
+        }
+        .resize-handle:hover::before { opacity: 1; color: #6366f1; }
+
+        .intrusion-item {
+            position: absolute;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 800;
+            color: white;
+            text-shadow: 0 1px 2px rgba(0,0,0,0.3);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+            border: 2px solid white;
+            cursor: grab;
+            transition: box-shadow 0.2s, transform 0.15s;
+            /* Убираем white-space: nowrap; теперь управляем через flex внутри */
+            overflow: hidden; /* Важно: чтобы содержимое не вылезало */
+            z-index: 10;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            touch-action: none;
+            /* Эти параметры будут переопределены в JS, но оставляем базовые */
+        }
+        .intrusion-item:hover {
+            box-shadow: 0 6px 20px rgba(0,0,0,0.25);
+            transform: scale(1.05);
+            z-index: 20;
+        }
+        .intrusion-item.dragging {
+            cursor: grabbing;
+            z-index: 100;
+            opacity: 0.8;
+            transform: scale(1.1);
+        }
+        /* Стили для внутренних элементов */
+        .intrusion-item .title-text {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+        .intrusion-item .intensity-badge {
+            background: rgba(0,0,0,0.3);
+            border-radius: 999px;
+            padding: 0 6px;
+            font-size: 9px;
+            font-weight: 900;
+            line-height: 1.6;
+            flex-shrink: 0;
+        }
+        .intrusion-item .importance-badge {
+            background: rgba(255,255,255,0.25);
+            border-radius: 999px;
+            padding: 0 6px;
+            font-size: 8px;
+            font-weight: 900;
+            line-height: 1.6;
+            border: 1px solid rgba(255,255,255,0.4);
+            flex-shrink: 0;
+        }
+        .intrusion-item .sources-indicator {
+            display: flex;
+            gap: 2px;
+            flex-shrink: 0;
+        }
+        .intrusion-item .sources-indicator span {
+            width: 8px;
+            height: 8px;
+            border-radius: 999px;
+            border: 1px solid rgba(255,255,255,0.5);
+        }
+
+        .consciousness-circle {
+            position: absolute;
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            background: radial-gradient(circle, #fbbf24, #d97706);
+            border: 3px solid #1e293b;
+            box-shadow: 0 0 0 6px rgba(255,255,255,0.8), 0 8px 30px rgba(0,0,0,0.2);
+            z-index: 15;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 900;
+            font-size: 10px;
+            color: #1e293b;
+            text-align: center;
+            line-height: 1.2;
+            cursor: grab;
+            transition: transform 0.2s, box-shadow 0.2s;
+            user-select: none;
+            touch-action: none;
+        }
+        .consciousness-circle:hover {
+            transform: scale(1.08);
+            box-shadow: 0 0 0 8px rgba(255,255,255,0.9), 0 8px 40px rgba(0,0,0,0.3);
+        }
+        .consciousness-circle.dragging {
+            cursor: grabbing;
+            transform: scale(1.1);
+            z-index: 20;
+        }
+
+        .connection-node {
+            position: absolute;
+            width: 36px;
+            height: 36px;
+            border-radius: 8px;
+            border: 2px solid white;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 900;
+            font-size: 12px;
+            color: white;
+            text-shadow: 0 1px 2px rgba(0,0,0,0.3);
+            cursor: pointer;
+            z-index: 25;
+            transition: transform 0.15s, box-shadow 0.15s;
+            transform: translate(-50%, -50%);
+            user-select: none;
+        }
+        .connection-node:hover {
+            transform: translate(-50%, -50%) scale(1.12);
+            box-shadow: 0 0 0 4px rgba(255,255,255,0.6), 0 4px 20px rgba(0,0,0,0.3);
+        }
+        .connection-node .conn-label {
+            font-size: 8px;
+            font-weight: 800;
+            line-height: 1.1;
+            text-align: center;
+            color: white;
+            text-shadow: 0 1px 2px rgba(0,0,0,0.5);
+            pointer-events: none;
+            max-width: 30px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        #connections-svg {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 5;
+        }
+        .connection-line {
+            stroke-width: 2.5;
+            stroke: #8b5cf6;
+            stroke-opacity: 0.5;
+            fill: none;
+            stroke-dasharray: 6 4;
+            animation: dash 20s linear infinite;
+        }
+        .intrusion-to-consciousness {
+            stroke-width: 2;
+            stroke: #f97316;
+            stroke-opacity: 0.7;
+            fill: none;
+        }
+        @keyframes dash { to { stroke-dashoffset: -100; } }
+        .arrow-marker { fill: #f97316; }
+
+        .mode-bar {
+            display: flex;
+            gap: 6px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+        .mode-btn {
+            padding: 5px 12px;
+            border-radius: 999px;
+            font-size: 9px;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            border: 2px solid transparent;
+            transition: all 0.2s;
+            cursor: pointer;
+            background: #e2e8f0;
+            color: #475569;
+        }
+        .mode-btn.active {
+            background: #6366f1;
+            color: white;
+            border-color: #4f46e5;
+        }
+        .mode-btn:hover { background: #cbd5e1; }
+        .mode-btn.active:hover { background: #4f46e5; }
+
+        .observer-toggle {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 9px;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #475569;
+            cursor: pointer;
+            user-select: none;
+        }
+        .observer-toggle input[type="checkbox"] {
+            appearance: none;
+            width: 32px;
+            height: 18px;
+            background: #cbd5e1;
+            border-radius: 999px;
+            position: relative;
+            cursor: pointer;
+            transition: background 0.2s;
+            flex-shrink: 0;
+        }
+        .observer-toggle input[type="checkbox"]:checked {
+            background: #6366f1;
+        }
+        .observer-toggle input[type="checkbox"]::before {
+            content: '';
+            position: absolute;
+            width: 14px;
+            height: 14px;
+            background: white;
+            border-radius: 50%;
+            top: 2px;
+            left: 2px;
+            transition: transform 0.2s;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+        }
+        .observer-toggle input[type="checkbox"]:checked::before {
+            transform: translateX(14px);
+        }
+
+        .modal-backdrop {
+            background: rgba(15,23,42,0.6);
+            backdrop-filter: blur(4px);
+        }
+        .modal-content {
+            max-height: 90vh;
+            overflow-y: auto;
+        }
+
+        .balance-bar {
+            height: 6px;
+            border-radius: 999px;
+            background: #e2e8f0;
+            overflow: hidden;
+            position: relative;
+        }
+        .balance-fill {
+            height: 100%;
+            border-radius: 999px;
+            background: linear-gradient(90deg, #ef4444, #facc15, #22c55e);
+            transition: width 0.4s;
+        }
+
+        .slider-full {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 100%;
+            height: 8px;
+            border-radius: 999px;
+            outline: none;
+            background: linear-gradient(to right, #ef4444, #facc15, #22c55e);
+        }
+        .slider-full::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 20px;
+            height: 20px;
+            border-radius: 999px;
+            background: #1e293b;
+            cursor: pointer;
+            border: 3px solid white;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+        }
+        .slider-full::-moz-range-thumb {
+            width: 20px;
+            height: 20px;
+            border-radius: 999px;
+            background: #1e293b;
+            cursor: pointer;
+            border: 3px solid white;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+        }
+
+        .slider-energy {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 100%;
+            height: 8px;
+            border-radius: 999px;
+            outline: none;
+            background: linear-gradient(to right, #fbbf24, #facc15, #22c55e);
+        }
+        .slider-energy::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 20px;
+            height: 20px;
+            border-radius: 999px;
+            background: #1e293b;
+            cursor: pointer;
+            border: 3px solid white;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+        }
+        .slider-energy::-moz-range-thumb {
+            width: 20px;
+            height: 20px;
+            border-radius: 999px;
+            background: #1e293b;
+            cursor: pointer;
+            border: 3px solid white;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+        }
+
+        .slider-scale {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 100%;
+            height: 8px;
+            border-radius: 999px;
+            outline: none;
+            background: linear-gradient(to right, #94a3b8, #6366f1, #4f46e5);
+        }
+        .slider-scale::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 20px;
+            height: 20px;
+            border-radius: 999px;
+            background: #1e293b;
+            cursor: pointer;
+            border: 3px solid white;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+        }
+        .slider-scale::-moz-range-thumb {
+            width: 20px;
+            height: 20px;
+            border-radius: 999px;
+            background: #1e293b;
+            cursor: pointer;
+            border: 3px solid white;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+        }
+
+        .slider-opacity {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 100%;
+            height: 8px;
+            border-radius: 999px;
+            outline: none;
+            background: linear-gradient(to right, rgba(0,0,0,0.05), rgba(0,0,0,1));
+        }
+        .slider-opacity::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 20px;
+            height: 20px;
+            border-radius: 999px;
+            background: #1e293b;
+            cursor: pointer;
+            border: 3px solid white;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+        }
+        .slider-opacity::-moz-range-thumb {
+            width: 20px;
+            height: 20px;
+            border-radius: 999px;
+            background: #1e293b;
+            cursor: pointer;
+            border: 3px solid white;
+            box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+        }
+
+        .slider-full-value, .slider-energy-value, .slider-scale-value, .slider-opacity-value {
+            font-weight: 900;
+            font-size: 14px;
+            min-width: 30px;
+            text-align: center;
+            color: #1e293b;
+        }
+
+        .modal-field-label {
+            font-size: 9px;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #475569;
+            display: block;
+            margin-bottom: 2px;
+        }
+        .modal-textarea, .modal-input {
+            width: 100%;
+            background: #f8fafc;
+            border: 1px solid #e2e8f0;
+            border-radius: 0.75rem;
+            padding: 0.5rem 0.75rem;
+            font-size: 0.9rem;
+            font-weight: 600;
+            outline: none;
+            transition: border-color 0.2s;
+            resize: vertical;
+        }
+        .modal-textarea:focus, .modal-input:focus {
+            border-color: #6366f1;
+        }
+        .modal-textarea {
+            min-height: 3rem;
+        }
+
+        .future-block {
+            border-top: 2px dashed #e2e8f0;
+            padding-top: 1rem;
+            margin-top: 0.5rem;
+            transition: all 0.3s ease;
+        }
+        .future-block.hidden {
+            display: none;
+        }
+
+        .connection-list { display: flex; flex-wrap: wrap; gap: 4px; }
+        .connection-chip {
+            background: #ede9fe; color: #5b21b6; padding: 2px 10px; border-radius: 999px; font-size: 9px; font-weight: 700;
+            display: inline-flex; align-items: center; gap: 4px;
+        }
+        .connection-chip button { background: none; border: none; color: #ef4444; font-weight: 900; cursor: pointer; }
+
+        .user-age-input {
+            width: 54px;
+            text-align: center;
+            font-weight: 900;
+            font-size: 14px;
+            border: 2px solid #cbd5e1;
+            border-radius: 999px;
+            padding: 2px 0;
+            background: white;
+            outline: none;
+        }
+        .user-age-input:focus { border-color: #6366f1; }
+
+        .tab-active {
+            border-bottom: 3px solid #6366f1;
+            color: #4f46e5;
+            font-weight: 800;
+        }
+
+        .session-card, .example-card {
+            background: white;
+            border-radius: 1.5rem;
+            padding: 1rem;
+            border: 1px solid #e2e8f0;
+            transition: all 0.2s;
+        }
+        .session-card:hover, .example-card:hover {
+            box-shadow: 0 8px 25px rgba(0,0,0,0.05);
+        }
+        .example-card {
+            background: linear-gradient(135deg, #f8fafc, #f1f5f9);
+            border-color: #cbd5e1;
+        }
+        .example-card .badge {
+            font-size: 7px;
+            font-weight: 800;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            padding: 2px 8px;
+            border-radius: 999px;
+        }
+
+        .instruction-card {
+            background: white;
+            border-radius: 1.5rem;
+            padding: 1.25rem;
+            border: 1px solid #e2e8f0;
+            margin-bottom: 1.25rem;
+        }
+        .instruction-card h3 {
+            font-size: 0.95rem;
+            font-weight: 900;
+            color: #1e293b;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            margin-top: 0;
+            margin-bottom: 0.5rem;
+        }
+        .instruction-card ul {
+            list-style: none;
+            padding-left: 0;
+            margin: 0.5rem 0;
+        }
+        .instruction-card ul li {
+            padding-left: 1.5rem;
+            position: relative;
+            margin-bottom: 0.3rem;
+            font-size: 0.85rem;
+            line-height: 1.5;
+            color: #334155;
+        }
+        .instruction-card ul li::before {
+            content: "•";
+            position: absolute;
+            left: 0.2rem;
+            color: #6366f1;
+            font-weight: 900;
+        }
+        .instruction-card p {
+            font-size: 0.85rem;
+            line-height: 1.6;
+            color: #334155;
+            margin: 0.5rem 0;
+        }
+        .instruction-card strong {
+            color: #1e293b;
+        }
+        .instruction-card .badge {
+            display: inline-block;
+            background: #eef2ff;
+            color: #4f46e5;
+            font-size: 0.7rem;
+            font-weight: 800;
+            padding: 0.1rem 0.6rem;
+            border-radius: 999px;
+            border: 1px solid #c7d2fe;
+        }
+
+        @media (max-width: 640px) {
+            .max-w-6xl { max-width: 100%; padding-left: 10px; padding-right: 10px; }
+            #map-container { border-radius: 1rem; min-height: 250px; }
+            .zone { font-size: 8px; padding: 4px 8px; }
+            .zone-label { font-size: 7px; padding: 1px 8px; }
+            .intrusion-item { font-size: 9px; padding: 2px 8px; max-width: 140px; }
+            .intrusion-item .intensity-badge { font-size: 7px; }
+            .intrusion-item .importance-badge { font-size: 6px; }
+            .consciousness-circle { width: 40px; height: 40px; font-size: 8px; }
+            .connection-node { width: 30px; height: 30px; font-size: 10px; }
+            .connection-node .conn-label { font-size: 7px; }
+            .mode-btn { font-size: 8px; padding: 4px 10px; }
+            .modal-content { padding: 16px; }
+            .modal-content .space-y-3 > * { margin-bottom: 10px; }
+            .user-age-input { width: 48px; font-size: 12px; }
+            .session-card, .example-card { padding: 0.75rem; }
+            .resize-handle { height: 10px; }
+            .resize-handle::before { font-size: 12px; }
+            .instruction-card { padding: 1rem; }
+            .instruction-card h3 { font-size: 0.85rem; }
+            .instruction-card p, .instruction-card ul li { font-size: 0.8rem; }
+            .observer-toggle { font-size: 8px; }
+            .observer-toggle input[type="checkbox"] { width: 28px; height: 16px; }
+            .observer-toggle input[type="checkbox"]::before { width: 12px; height: 12px; }
+            .observer-toggle input[type="checkbox"]:checked::before { transform: translateX(12px); }
+            .modal-textarea, .modal-input { font-size: 0.8rem; }
+            #session-name-input { width: 120px !important; font-size: 0.7rem !important; }
+        }
+
+        @media (max-width: 400px) {
+            .intrusion-item { font-size: 8px; padding: 2px 6px; max-width: 110px; }
+            .intrusion-item .intensity-badge { font-size: 6px; }
+            .intrusion-item .importance-badge { font-size: 5px; }
+            .connection-node { width: 26px; height: 26px; font-size: 8px; }
+            #session-name-input { width: 100px !important; }
+        }
+    </style>
+</head>
+<body class="min-h-screen pb-16">
+
+<div class="max-w-6xl mx-auto px-4 py-4 sm:py-6">
+    <!-- Заголовок -->
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div class="flex items-center gap-2">
+            <div class="bg-indigo-600 text-white p-2 rounded-2xl shadow-md">
+                <i data-lucide="compass" class="w-5 h-5"></i>
+            </div>
+            <div>
+                <h1 class="text-lg sm:text-xl font-black text-slate-800 uppercase tracking-tight">Картограф сознания</h1>
+                <p class="text-[10px] text-slate-500 font-medium">Инвентаризация психических процессов</p>
+            </div>
+        </div>
+        <div class="flex items-center gap-2">
+            <div class="flex items-center gap-1 bg-white px-2 py-1 rounded-2xl border border-slate-200 shadow-sm">
+                <span class="text-[9px] font-black uppercase text-slate-500">Возраст</span>
+                <input type="number" id="user-age-input" class="user-age-input" min="0" max="120" value="39">
+                <span class="text-[10px] font-bold text-slate-400">лет</span>
+            </div>
+            <button onclick="openBackupModal()" class="bg-slate-200 hover:bg-slate-300 text-slate-700 px-3 py-1.5 rounded-2xl font-black text-[10px] uppercase tracking-wider flex items-center gap-1 transition">
+                <i data-lucide="database" class="w-3.5 h-3.5"></i> Бэкап
+            </button>
+            <button onclick="resetAll()" class="text-slate-400 hover:text-rose-600 transition p-1.5 rounded-xl hover:bg-rose-50 flex items-center gap-1" title="Сбросить карту">
+                <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+                <span class="text-[9px] font-bold uppercase hidden sm:inline">Сбросить карту</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Общий баланс -->
+    <div class="bg-white rounded-2xl p-3 shadow-sm border border-slate-200 mb-4">
+        <div class="flex justify-between items-center text-[10px] font-bold text-slate-600 uppercase tracking-wider">
+            <span>Общий баланс (сумма СУД)</span>
+            <span id="balance-total">0</span>
+        </div>
+        <div class="balance-bar mt-1">
+            <div id="balance-fill" class="balance-fill" style="width:50%"></div>
+        </div>
+        <div class="flex justify-between text-[8px] font-bold text-slate-400 mt-0.5">
+            <span>Дистресс (−10)</span>
+            <span>0</span>
+            <span>Ресурс (+10)</span>
+        </div>
+    </div>
+
+    <!-- Навигация -->
+    <div class="flex border-b border-slate-200 mb-4 overflow-x-auto no-scrollbar">
+        <button onclick="switchTab('map')" id="tab-map" class="tab-active pb-2 px-3 text-[10px] font-black uppercase tracking-widest transition flex items-center gap-1 whitespace-nowrap">
+            <i data-lucide="map" class="w-3.5 h-3.5"></i> Карта
+        </button>
+        <button onclick="switchTab('sessions')" id="tab-sessions" class="pb-2 px-3 text-slate-400 hover:text-indigo-600 text-[10px] font-black uppercase tracking-widest transition flex items-center gap-1 whitespace-nowrap">
+            <i data-lucide="folder-archive" class="w-3.5 h-3.5"></i> Мои сохраненные карты
+            <span id="session-badge" class="bg-slate-200 text-slate-700 rounded-full px-1.5 py-0.5 text-[8px]">0</span>
+        </button>
+        <button onclick="switchTab('examples')" id="tab-examples" class="pb-2 px-3 text-slate-400 hover:text-indigo-600 text-[10px] font-black uppercase tracking-widest transition flex items-center gap-1 whitespace-nowrap">
+            <i data-lucide="book-open" class="w-3.5 h-3.5"></i> Примеры
+        </button>
+        <button onclick="switchTab('instruction')" id="tab-instruction" class="pb-2 px-3 text-slate-400 hover:text-indigo-600 text-[10px] font-black uppercase tracking-widest transition flex items-center gap-1 whitespace-nowrap">
+            <i data-lucide="book-text" class="w-3.5 h-3.5"></i> Инструкция
+        </button>
+    </div>
+
+    <!-- Вкладка: Карта -->
+    <div id="view-map" class="fade-in">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div class="mode-bar">
+                <button onclick="setMode('select')" id="mode-select" class="mode-btn active">
+                    <i data-lucide="mouse-pointer" class="w-3 h-3 inline"></i> Выбор
+                </button>
+                <button onclick="setMode('connect')" id="mode-connect" class="mode-btn">
+                    <i data-lucide="link" class="w-3 h-3 inline"></i> Связь
+                </button>
+                <label class="observer-toggle">
+                    <input type="checkbox" id="observer-toggle-checkbox" checked onchange="toggleObserverMode()">
+                    <span>Режим Наблюдателя</span>
+                </label>
+                <span id="connect-status" class="text-[10px] font-bold text-indigo-600 hidden">Выберите первый объект</span>
+            </div>
+            <div class="flex gap-1.5 items-center">
+                <input type="text" id="session-name-input" placeholder="Название карты" class="modal-input py-1 px-3 text-sm" style="width:160px; background:white; border:2px solid #cbd5e1; border-radius:999px; font-weight:700; font-size:0.8rem;">
+                <button onclick="openAddModal()" class="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-2xl font-black text-[10px] uppercase tracking-wider shadow-md flex items-center gap-1 transition active:scale-95">
+                    <i data-lucide="plus" class="w-3.5 h-3.5"></i> Добавить объект сознания
+                </button>
+                <button onclick="saveCurrentSession()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-2xl font-black text-[10px] uppercase tracking-wider flex items-center gap-1 transition">
+                    <i data-lucide="save" class="w-3.5 h-3.5"></i> Сохранить
+                </button>
+            </div>
+        </div>
+
+        <div class="mb-2">
+            <h2 class="text-sm font-black text-slate-800 uppercase tracking-tight">Карта сознания</h2>
+            <p class="text-[9px] text-slate-400 font-medium">Вы можете регулировать объем будущего, настоящего и прошлого, перетаскивая разделители, — так, как они сейчас ощущаются в сознании.</p>
+        </div>
+
+        <div id="map-container" class="relative" style="height:500px;">
+            <div id="zone-future" class="zone zone-future" style="top:0; height:33.33%;">
+                <span class="zone-label">🔮 Будущее</span>
+            </div>
+            <div id="zone-present" class="zone zone-present" style="top:33.33%; height:33.33%;">
+                <span class="zone-label">🌊 Настоящее</span>
+            </div>
+            <div id="zone-past" class="zone zone-past" style="top:66.66%; height:33.33%;">
+                <span class="zone-label">📜 Прошлое</span>
+            </div>
+
+            <div id="divider-future-present" class="zone-divider" style="top:33.33%;"></div>
+            <div id="divider-present-past" class="zone-divider" style="top:66.66%;"></div>
+
+            <div id="resize-handle" class="resize-handle"></div>
+
+            <div id="consciousness-circle" class="consciousness-circle" style="left:50%; top:50%; transform:translate(-50%,-50%);">
+                <span>Я/self</span>
+            </div>
+
+            <div id="intrusions-layer" class="absolute inset-0 z-10"></div>
+            <div id="connections-layer" class="absolute inset-0 z-25"></div>
+            <svg id="connections-svg" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                    <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+                        <polygon points="0 0, 10 3.5, 0 7" class="arrow-marker" />
+                    </marker>
+                </defs>
+            </svg>
+        </div>
+        <p class="text-center text-[9px] text-slate-400 font-medium mt-2">
+            <span id="hint-text">Тап/клик по объекту — редактирование, перетаскивание — перемещение. Режим «Связь»: выберите объект, затем Я/self или другой объект.</span>
+        </p>
+    </div>
+
+    <!-- Вкладка: Мои сохраненные карты -->
+    <div id="view-sessions" class="hidden fade-in">
+        <div class="flex flex-wrap justify-between items-center mb-4 gap-2">
+            <h2 class="text-base font-black text-slate-800 uppercase tracking-tight">Мои сохраненные карты</h2>
+            <button onclick="clearAllSessions()" class="text-rose-500 hover:bg-rose-50 px-3 py-1.5 rounded-xl text-[10px] font-bold uppercase tracking-wider transition">Очистить всё</button>
+        </div>
+        <div id="sessions-list" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+        <div id="sessions-empty" class="text-center py-12 bg-white rounded-3xl border-2 border-dashed border-slate-200 text-slate-400 font-bold text-sm">
+            Нет сохранённых карт.
+        </div>
+    </div>
+
+    <!-- Вкладка: Клинические примеры -->
+    <div id="view-examples" class="hidden fade-in">
+        <div class="mb-4">
+            <h2 class="text-base font-black text-slate-800 uppercase tracking-tight">Клинические примеры</h2>
+            <p class="text-[10px] text-slate-500 font-medium">Готовые карты для различных диагностических случаев</p>
+        </div>
+        <div id="examples-list" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+        <div id="examples-empty" class="text-center py-12 bg-white rounded-3xl border-2 border-dashed border-slate-200 text-slate-400 font-bold text-sm">
+            Примеры загружаются...
+        </div>
+    </div>
+
+    <!-- Вкладка: Инструкция -->
+    <div id="view-instruction" class="hidden fade-in">
+        <div class="mb-4">
+            <h2 class="text-base font-black text-slate-800 uppercase tracking-tight">Руководство пользователя</h2>
+            <p class="text-[10px] text-slate-500 font-medium">Теоретическое обоснование и пошаговая работа с картой</p>
+        </div>
+
+        <div class="instruction-card">
+            <h3>🧠 Теоретическое обоснование: Что мы делаем?</h3>
+            <p>Наше сознание часто бывает затоплено хаотичным потоком мыслей, воспоминаний и тревог. Цель приложения — перенести этот внутренний мир на визуальную карту, чтобы запустить важнейшие терапевтические механизмы:</p>
+            <ul>
+                <li><strong>Разделение (Дифференциация):</strong> Переход из позиции «Я и есть моя паника» в позицию «Я — пространство, в котором эта паника временно находится». Вы осознаете: <em>«Я сейчас ≠ Я в прошлом»</em>.</li>
+                <li><strong>Осознание внутренних связей:</strong> Наглядное выявление того, как триггеры прошлого управляют поведением в будущем.</li>
+            </ul>
+        </div>
+
+        <div class="instruction-card">
+            <h3>🧭 Краткая пошаговая инструкция</h3>
+
+            <p><strong>Шаг 1. Разместите объекты по временным зонам</strong><br>
+            Начните добавлять элементы вашего опыта (мысли, симптомы, ситуации), распределяя их по трём плоскостям: <strong>Прошлое</strong>, <strong>Настоящее</strong> и <strong>Будущее</strong>.
+            Настраивайте параметры каждой карточки: выбирайте тип <strong>Идентичности</strong> (например, «Я в прошлом», «Социальная роль»), выставляйте уровень дистресса и фиксируйте телесный отклик.<br>
+            <em>При выборе зоны «Будущее» автоматически появляется расширенный блок декомпозиции целей, ресурсов и первых шагов.</em></p>
+
+            <p><strong>Шаг 2. Картируйте связи (Режим «Объем внимания»)</strong><br>
+            Отключите тумблер <strong>«Режим Наблюдателя»</strong>, чтобы очистить холст. Соединяйте объекты стрелками между собой, распутывая причинно-следственные связи: <em>какой триггер запускает текущую реакцию и к какому поведению это ведёт.</em></p>
+
+            <p><strong>Шаг 3. Включите «Режим Наблюдателя» для заземления</strong><br>
+            Когда карта заполнена, включите тумблер обратно. В центре появится объект <strong>«Self»</strong> — ваше чистое, спокойное сознание, к которому потянутся нити от всех проблем. Это визуально разделит вас и ваши симптомы.</p>
+
+            <p><strong>Шаг 4. Проведите чек-ин в модальном окне "Self"</strong><br>
+            Кликните на объект <code>Self</code> и настройте две шкалы:</p>
+            <ul>
+                <li><strong>Заземление:</strong> Оцените, насколько вы соединены с реальностью «здесь и сейчас».</li>
+                <li><strong>Позиция Наблюдателя:</strong> Зафиксируйте переход от «Я внутри шторма» к состоянию спокойного созерцания своей ментальной карты.</li>
+            </ul>
+            <p>Используйте приложение как интерактивный дневник самонаблюдения или покажите карту вашему психотерапевту.</p>
+        </div>
+    </div>
+</div>
+
+<!-- ========== МОДАЛЬНЫЕ ОКНА ========== -->
+
+<!-- Модалка объекта -->
+<div id="modal" class="fixed inset-0 modal-backdrop hidden flex items-center justify-center p-2 z-50 fade-in">
+    <div class="bg-white rounded-[2rem] w-full max-w-lg p-4 shadow-2xl modal-content no-scrollbar">
+        <div class="flex justify-between items-center mb-3">
+            <h3 class="font-black text-slate-800 text-sm uppercase tracking-tight" id="modal-title">Новый объект сознания</h3>
+            <button onclick="closeModal()" class="text-slate-400 hover:text-slate-700 p-1"><i data-lucide="x" class="w-4 h-4"></i></button>
+        </div>
+        <div class="space-y-3">
+            <input type="hidden" id="edit-id">
+
+            <div>
+                <label class="modal-field-label">Возраст на момент события (лет)</label>
+                <input type="number" id="inp-age" class="modal-input" placeholder="например, 25" min="0" max="120">
+            </div>
+            <div>
+                <label class="modal-field-label">Суть события / Краткое название</label>
+                <textarea id="inp-title" class="modal-textarea" rows="2" placeholder="Кратко сформулируйте суть события"></textarea>
+            </div>
+            <div>
+                <label class="modal-field-label">Факты (Объективно: что произошло на самом деле?)</label>
+                <textarea id="inp-facts" class="modal-textarea" rows="2" placeholder="Опишите факты без интерпретаций"></textarea>
+            </div>
+            <div>
+                <label class="modal-field-label">Как я ощущаю себя в этом опыте?</label>
+                <textarea id="inp-self-perception" class="modal-textarea" rows="2" placeholder="Опишите ваше самоощущение"></textarea>
+            </div>
+            <div>
+                <div class="flex justify-between items-center">
+                    <span class="modal-field-label">СУД (Дистресс ↔ Ресурс)</span>
+                    <span class="slider-full-value" id="sud-value-display">0</span>
+                </div>
+                <input type="range" id="inp-intensity" class="slider-full" min="-10" max="10" value="0" step="1">
+                <div class="flex justify-between text-[8px] font-bold text-slate-400 mt-0.5">
+                    <span>−10 (дистресс)</span>
+                    <span>0</span>
+                    <span>+10 (ресурс)</span>
+                </div>
+            </div>
+            <div>
+                <div class="flex justify-between items-center">
+                    <span class="modal-field-label">Тип реакции: Ситуативная ↔ Старый паттерн</span>
+                    <span class="slider-full-value" id="pattern-value-display">0</span>
+                </div>
+                <input type="range" id="inp-pattern" class="slider-full" min="0" max="10" value="0" step="1">
+                <div class="flex justify-between text-[8px] font-bold text-slate-400 mt-0.5">
+                    <span>0–3: ситуативная</span>
+                    <span>4–6: смешанный</span>
+                    <span>7–10: старый паттерн</span>
+                </div>
+            </div>
+            <!-- Важность -->
+            <div>
+                <div class="flex justify-between items-center">
+                    <span class="modal-field-label">Важность (актуальность) 0–10</span>
+                    <span class="slider-full-value" id="importance-value-display">5</span>
+                </div>
+                <input type="range" id="inp-importance" class="slider-full" min="0" max="10" value="5" step="1">
+                <div class="flex justify-between text-[8px] font-bold text-slate-400 mt-0.5">
+                    <span>0 — не важно</span>
+                    <span>5</span>
+                    <span>10 — очень важно</span>
+                </div>
+            </div>
+            <div>
+                <label class="modal-field-label">1. Тело (Soma) / Телесный отклик</label>
+                <textarea id="inp-body" class="modal-textarea" rows="2" placeholder="Опишите телесные ощущения"></textarea>
+            </div>
+            <div>
+                <label class="modal-field-label">2. Аффект (Эмоция) / Чувство</label>
+                <textarea id="inp-affect" class="modal-textarea" rows="2" placeholder="Какие эмоции вы испытываете?"></textarea>
+            </div>
+            <div>
+                <label class="modal-field-label">3. Разум (Когниция) / Автоматическая мысль</label>
+                <textarea id="inp-cognition" class="modal-textarea" rows="2" placeholder="Что вы думаете? Какие автоматические мысли?"></textarea>
+            </div>
+            <div>
+                <label class="modal-field-label">4. Поведенческий позыв или поведение (Urge/Action)</label>
+                <textarea id="inp-urge" class="modal-textarea" rows="2" placeholder="Что вам хочется сделать?"></textarea>
+            </div>
+            <div>
+                <label class="modal-field-label">5. Нарратив (Что конкретно происходило?)</label>
+                <textarea id="inp-narrative" class="modal-textarea" rows="2" placeholder="Подробное описание событий"></textarea>
+            </div>
+            <div>
+                <label class="modal-field-label">6. Social Layer (Кто вовлечен, что сказал/сделал/подумал)</label>
+                <textarea id="inp-social" class="modal-textarea" rows="2" placeholder="Кто ещё присутствовал? Что они делали/говорили?"></textarea>
+            </div>
+
+            <div>
+                <label class="modal-field-label">Временная зона</label>
+                <div class="flex flex-wrap gap-3">
+                    <label class="flex items-center gap-1 text-[10px] font-bold text-slate-700">
+                        <input type="radio" name="source-radio" value="past" class="source-radio"> <span class="w-2.5 h-2.5 rounded-full bg-blue-500 inline-block"></span> Прошлое
+                    </label>
+                    <label class="flex items-center gap-1 text-[10px] font-bold text-slate-700">
+                        <input type="radio" name="source-radio" value="present" class="source-radio" checked> <span class="w-2.5 h-2.5 rounded-full bg-green-500 inline-block"></span> Настоящее
+                    </label>
+                    <label class="flex items-center gap-1 text-[10px] font-bold text-slate-700">
+                        <input type="radio" name="source-radio" value="future" class="source-radio"> <span class="w-2.5 h-2.5 rounded-full bg-orange-500 inline-block"></span> Будущее
+                    </label>
+                    <label class="flex items-center gap-1 text-[10px] font-bold text-slate-700">
+                        <input type="radio" name="source-radio" value="social" class="source-radio"> <span class="w-2.5 h-2.5 rounded-full bg-red-500 inline-block"></span> Социальное
+                    </label>
+                    <label class="flex items-center gap-1 text-[10px] font-bold text-slate-700">
+                        <input type="radio" name="source-radio" value="identity" class="source-radio"> <span class="w-2.5 h-2.5 rounded-full bg-fuchsia-500 inline-block"></span> Идентичность
+                    </label>
+                </div>
+            </div>
+
+            <div id="future-block" class="future-block hidden">
+                <h4 class="text-xs font-black text-indigo-600 uppercase tracking-widest flex items-center gap-1.5">
+                    <i data-lucide="trending-up" class="w-4 h-4"></i> Проектирование и декомпозиция Будущего
+                </h4>
+                <div class="mt-2 space-y-2">
+                    <div>
+                        <label class="modal-field-label">Желаемая альтернатива (Цель / Желаемый результат)</label>
+                        <textarea id="inp-future-goal" class="modal-textarea" rows="2" placeholder="Опишите, как вместо тревоги или старого паттерна вы хотите чувствовать себя и действовать в этой ситуации будущего..."></textarea>
+                    </div>
+                    <div>
+                        <label class="modal-field-label">Ресурсы, которые уже есть для достижения</label>
+                        <textarea id="inp-future-resources" class="modal-textarea" rows="2" placeholder="Что вы уже можете использовать? (внутренние опоры, прошлый успешный опыт, навыки, поддерживающие люди, внешние инструменты...)"></textarea>
+                    </div>
+                    <div>
+                        <label class="modal-field-label">Препятствия (Внутренние и Внешние)</label>
+                        <textarea id="inp-future-obstacles" class="modal-textarea" rows="2" placeholder="Что может помешать? (саботаж, страх неудачи, автоматические мысли, внешние обстоятельства...)"></textarea>
+                    </div>
+                    <div>
+                        <div class="flex justify-between items-center">
+                            <span class="modal-field-label">Энергия и Мотивация (0 ↔ 10)</span>
+                            <span class="slider-energy-value" id="energy-value-display">5</span>
+                        </div>
+                        <input type="range" id="inp-energy" class="slider-energy" min="0" max="10" value="5" step="1">
+                        <div class="flex justify-between text-[8px] font-bold text-slate-400 mt-0.5">
+                            <span>0 (нет энергии)</span>
+                            <span>5</span>
+                            <span>10 (полный заряд)</span>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="modal-field-label">Декомпозиция: Первые 3 простых шага</label>
+                        <div class="space-y-1">
+                            <input type="text" id="inp-step1" class="modal-input" placeholder="Шаг 1">
+                            <input type="text" id="inp-step2" class="modal-input" placeholder="Шаг 2">
+                            <input type="text" id="inp-step3" class="modal-input" placeholder="Шаг 3">
+                        </div>
+                        <p class="text-[8px] text-slate-400 mt-0.5">Ближайшие микро-действия, которые можно сделать в течение 48 часов, чтобы запустить изменения.</p>
+                    </div>
+                    <div>
+                        <label class="modal-field-label">Ключевые инсайты по этому опыту</label>
+                        <textarea id="inp-future-insights" class="modal-textarea" rows="2" placeholder="Что главное вы осознали, моделируя это будущее на карте?"></textarea>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Масштаб -->
+            <div>
+                <div class="flex justify-between items-center">
+                    <span class="modal-field-label">Масштаб (размер) 0.3–2.0</span>
+                    <span class="slider-scale-value" id="scale-value-display">1.0</span>
+                </div>
+                <input type="range" id="inp-scale" class="slider-scale" min="0.3" max="2.0" value="1.0" step="0.1">
+                <div class="flex justify-between text-[8px] font-bold text-slate-400 mt-0.5">
+                    <span>0.3</span>
+                    <span>1.0</span>
+                    <span>2.0</span>
+                </div>
+            </div>
+
+            <!-- Прозрачность -->
+            <div>
+                <div class="flex justify-between items-center">
+                    <span class="modal-field-label">Прозрачность (5% – 100%)</span>
+                    <span class="slider-opacity-value" id="opacity-value-display">100%</span>
+                </div>
+                <input type="range" id="inp-opacity" class="slider-opacity" min="5" max="100" value="100" step="1">
+                <div class="flex justify-between text-[8px] font-bold text-slate-400 mt-0.5">
+                    <span>5%</span>
+                    <span>50%</span>
+                    <span>100%</span>
+                </div>
+            </div>
+
+            <div id="connections-edit" class="hidden">
+                <label class="modal-field-label">Связанные объекты</label>
+                <div id="connection-list-edit" class="connection-list"></div>
+                <button onclick="removeAllConnections()" class="text-[10px] text-rose-600 font-bold mt-0.5">Удалить все связи</button>
+            </div>
+
+        </div>
+        <div class="flex gap-2 mt-4">
+            <button onclick="closeModal()" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 rounded-xl font-bold text-[10px] uppercase tracking-wider transition">Отмена</button>
+            <button onclick="deleteCurrentIntrusion()" class="bg-rose-100 hover:bg-rose-200 text-rose-700 px-4 py-2 rounded-xl font-bold text-[10px] uppercase tracking-wider transition">Удалить</button>
+            <button onclick="saveIntrusion()" class="flex-1 bg-slate-900 hover:bg-indigo-600 text-white py-2 rounded-xl font-black text-[10px] uppercase tracking-wider shadow-lg transition">Сохранить</button>
+        </div>
+    </div>
+</div>
+
+<!-- Модалка Я/self -->
+<div id="consciousness-modal" class="fixed inset-0 modal-backdrop hidden flex items-center justify-center p-2 z-50 fade-in">
+    <div class="bg-white rounded-[2rem] w-full max-w-lg p-4 shadow-2xl modal-content no-scrollbar">
+        <div class="flex justify-between items-center mb-3">
+            <h3 class="font-black text-slate-800 text-sm uppercase tracking-tight">Состояние Я/self</h3>
+            <button onclick="closeConsciousnessModal()" class="text-slate-400 hover:text-slate-700 p-1"><i data-lucide="x" class="w-4 h-4"></i></button>
+        </div>
+        <div class="space-y-4">
+            <div>
+                <div class="flex justify-between items-center">
+                    <span class="text-[10px] font-black uppercase tracking-widest text-slate-500">Заземление (Здесь и Сейчас)</span>
+                    <span class="slider-full-value" id="grounding-value">5</span>
+                </div>
+                <input type="range" id="grounding-slider" class="slider-full" min="0" max="10" value="5" step="1">
+                <div class="flex justify-between text-[8px] font-bold text-slate-400 mt-0.5">
+                    <span>0 — в мыслях</span>
+                    <span>5</span>
+                    <span>10 — полностью здесь</span>
+                </div>
+                <div class="self-slider-hint" id="grounding-hint">Я частично здесь, но меня постоянно утягивает в переживания.</div>
+            </div>
+
+            <div>
+                <div class="flex justify-between items-center">
+                    <span class="text-[10px] font-black uppercase tracking-widest text-slate-500">Позиция Наблюдателя (Я-Контекст)</span>
+                    <span class="slider-full-value" id="observer-value">5</span>
+                </div>
+                <input type="range" id="observer-slider" class="slider-full" min="0" max="10" value="5" step="1">
+                <div class="flex justify-between text-[8px] font-bold text-slate-400 mt-0.5">
+                    <span>0 — внутри шторма</span>
+                    <span>5</span>
+                    <span>10 — наблюдаю с берега</span>
+                </div>
+                <div class="self-slider-hint" id="observer-hint">Я замечаю свои эмоции, но они все еще сильно на меня влияют.</div>
+            </div>
+
+            <!-- Масштаб для self -->
+            <div>
+                <div class="flex justify-between items-center">
+                    <span class="text-[10px] font-black uppercase tracking-widest text-slate-500">Масштаб (размер) 0.3–2.0</span>
+                    <span class="slider-scale-value" id="consciousness-scale-value">1.0</span>
+                </div>
+                <input type="range" id="consciousness-scale-slider" class="slider-scale" min="0.3" max="2.0" value="1.0" step="0.1">
+                <div class="flex justify-between text-[8px] font-bold text-slate-400 mt-0.5">
+                    <span>0.3</span>
+                    <span>1.0</span>
+                    <span>2.0</span>
+                </div>
+            </div>
+        </div>
+        <div class="flex gap-2 mt-4">
+            <button onclick="closeConsciousnessModal()" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 rounded-xl font-bold text-[10px] uppercase tracking-wider transition">Отмена</button>
+            <button onclick="saveConsciousness()" class="flex-1 bg-slate-900 hover:bg-indigo-600 text-white py-2 rounded-xl font-black text-[10px] uppercase tracking-wider shadow-lg transition">Сохранить</button>
+        </div>
+    </div>
+</div>
+
+<!-- Модалка связи -->
+<div id="connection-modal" class="fixed inset-0 modal-backdrop hidden flex items-center justify-center p-2 z-50 fade-in">
+    <div class="bg-white rounded-[2rem] w-full max-w-lg p-4 shadow-2xl modal-content no-scrollbar">
+        <div class="flex justify-between items-center mb-3">
+            <h3 class="font-black text-slate-800 text-sm uppercase tracking-tight">Редактирование связи</h3>
+            <button onclick="closeConnectionModal()" class="text-slate-400 hover:text-slate-700 p-1"><i data-lucide="x" class="w-4 h-4"></i></button>
+        </div>
+        <div class="space-y-3">
+            <input type="hidden" id="edit-connection-id">
+            <div>
+                <label class="modal-field-label">Название связи</label>
+                <input type="text" id="connection-title" class="modal-input" placeholder="Например: «Общий страх»">
+            </div>
+            <div>
+                <label class="modal-field-label">Полное описание</label>
+                <textarea id="connection-description" class="modal-textarea" rows="2" placeholder="Что связывает эти объекты?"></textarea>
+            </div>
+            <div>
+                <div class="flex justify-between items-center">
+                    <span class="modal-field-label">СУД (–10 дистресс ... +10 ресурс)</span>
+                    <span class="slider-full-value" id="conn-sud-display">0</span>
+                </div>
+                <input type="range" id="connection-intensity" class="slider-full" min="-10" max="10" value="0" step="1">
+            </div>
+            <div>
+                <div class="flex justify-between items-center">
+                    <span class="modal-field-label">Прозрачность (5% – 100%)</span>
+                    <span class="slider-opacity-value" id="conn-opacity-value">100%</span>
+                </div>
+                <input type="range" id="conn-opacity" class="slider-opacity" min="5" max="100" value="100" step="1">
+                <div class="flex justify-between text-[8px] font-bold text-slate-400 mt-0.5">
+                    <span>5%</span>
+                    <span>50%</span>
+                    <span>100%</span>
+                </div>
+            </div>
+            <button onclick="reverseConnectionDirection()" class="w-full bg-indigo-100 hover:bg-indigo-200 text-indigo-800 py-2 rounded-xl font-black text-[10px] uppercase tracking-wider transition flex items-center justify-center gap-2">
+                <i data-lucide="arrow-left-right" class="w-4 h-4"></i> Развернуть стрелку
+            </button>
+        </div>
+        <div class="flex gap-2 mt-4">
+            <button onclick="closeConnectionModal()" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 rounded-xl font-bold text-[10px] uppercase tracking-wider transition">Отмена</button>
+            <button id="connection-delete-btn" onclick="deleteConnection()" class="bg-rose-100 hover:bg-rose-200 text-rose-700 px-3 py-2 rounded-xl font-bold text-[10px] uppercase tracking-wider transition">Удалить</button>
+            <button onclick="saveConnection()" class="flex-1 bg-slate-900 hover:bg-indigo-600 text-white py-2 rounded-xl font-black text-[10px] uppercase tracking-wider shadow-lg transition">Сохранить</button>
+        </div>
+    </div>
+</div>
+
+<!-- Модалка бэкапа -->
+<div id="backup-modal" class="fixed inset-0 modal-backdrop hidden flex items-center justify-center p-2 z-50 fade-in">
+    <div class="bg-white rounded-[2rem] w-full max-w-lg p-4 shadow-2xl modal-content no-scrollbar">
+        <div class="flex justify-between items-center mb-3">
+            <h3 class="font-black text-slate-800 text-sm uppercase tracking-tight">Резервное копирование</h3>
+            <button onclick="closeBackupModal()" class="text-slate-400 hover:text-slate-700 p-1"><i data-lucide="x" class="w-4 h-4"></i></button>
+        </div>
+        <div class="space-y-3">
+            <div>
+                <label class="modal-field-label">JSON-код данных</label>
+                <textarea id="backup-textarea" class="w-full bg-slate-900 text-emerald-400 font-mono text-[10px] p-3 rounded-2xl h-32 outline-none border border-slate-700 focus:border-indigo-500 select-all"></textarea>
+            </div>
+            <div class="flex gap-2">
+                <button onclick="copyBackup()" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 rounded-xl font-bold text-[10px] uppercase tracking-wider flex items-center justify-center gap-1 transition">
+                    <i data-lucide="copy" class="w-3.5 h-3.5"></i> Копировать
+                </button>
+                <button onclick="downloadBackup()" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2 rounded-xl font-bold text-[10px] uppercase tracking-wider flex items-center justify-center gap-1 transition">
+                    <i data-lucide="download" class="w-3.5 h-3.5"></i> Скачать
+                </button>
+                <button onclick="importBackup()" class="flex-1 bg-indigo-600 hover:bg-indigo-500 text-white py-2 rounded-xl font-black text-[10px] uppercase tracking-wider flex items-center justify-center gap-1 shadow-lg shadow-indigo-200 transition">
+                    <i data-lucide="upload" class="w-3.5 h-3.5"></i> Импорт
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+// ================================================================
+//  ПОЛНЫЙ НАБОР ФУНКЦИЙ (исправлено отображение текста)
+// ================================================================
+
+function showNotice(title, message, callback) {
+    alert(message);
+    if (callback) callback();
+}
+function showConfirm(title, message, onOk) {
+    if (confirm(message)) {
+        if (onOk) onOk();
+    }
+}
+
+// ===== ДАННЫЕ =====
+const STORAGE_KEY = 'intrusion_map_v33';
+const SESSIONS_KEY = 'intrusion_sessions';
+
+let intrusions = [];
+let userAge = 39;
+let consciousness = {
+    description: '',
+    body: '',
+    grounding: 5,
+    observer: 5,
+    behaviors: [],
+    behaviorText: '',
+    intensity: 0,
+    anticipationIntensity: 0,
+    anticipationDescription: '',
+    x: 50,
+    y: 50,
+    scale: 1.0,
+    opacity: 1.0
+};
+let connectionItems = [];
+let mapLayout = { totalHeight: 500, futureHeight: 33.33, presentHeight: 33.33, pastHeight: 33.33 };
+let sessions = [];
+let currentMode = 'select';
+let connectFirstId = null;
+let dragData = null;
+let consciousnessDragData = null;
+let dividerDragData = null;
+let resizeDragData = null;
+let isConsciousnessDragging = false;
+let observerModeEnabled = true;
+
+// ===== ЗАГРУЗКА/СОХРАНЕНИЕ =====
+function loadData() {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+        try {
+            const parsed = JSON.parse(raw);
+            intrusions = parsed.intrusions || [];
+            connectionItems = parsed.connectionItems || [];
+            userAge = parsed.userAge || 39;
+            if (parsed.mapLayout) mapLayout = parsed.mapLayout;
+            const c = parsed.consciousness || {};
+            consciousness = {
+                description: c.description || '',
+                body: c.body || '',
+                grounding: c.grounding !== undefined ? c.grounding : 5,
+                observer: c.observer !== undefined ? c.observer : 5,
+                behaviors: c.behaviors || [],
+                behaviorText: c.behaviorText || '',
+                intensity: c.intensity !== undefined ? c.intensity : 0,
+                anticipationIntensity: c.anticipationIntensity !== undefined ? c.anticipationIntensity : 0,
+                anticipationDescription: c.anticipationDescription || '',
+                x: c.x !== undefined ? c.x : 50,
+                y: c.y !== undefined ? c.y : 50,
+                scale: c.scale !== undefined ? c.scale : 1.0,
+                opacity: c.opacity !== undefined ? c.opacity : 1.0
+            };
+        } catch(e) { initEmptyState(); }
+    } else { initEmptyState(); }
+    intrusions.forEach(i => {
+        if (i.x === undefined) i.x = 50;
+        if (i.y === undefined) i.y = 50;
+        if (!i.connections) i.connections = [];
+        if (i.age === undefined) i.age = null;
+        if (i.intensity === undefined) i.intensity = 0;
+        if (i.body === undefined) i.body = '';
+        if (i.title === undefined) i.title = i.text || 'Без названия';
+        if (i.fullDescription === undefined) i.fullDescription = i.text || '';
+        if (i.selfPerception === undefined) i.selfPerception = '';
+        if (i.scale === undefined) i.scale = 1.0;
+        if (i.importance === undefined) i.importance = 5;
+        if (i.opacity === undefined) i.opacity = 1.0;
+        if (i.facts === undefined) i.facts = '';
+        if (i.affect === undefined) i.affect = '';
+        if (i.cognition === undefined) i.cognition = '';
+        if (i.urge === undefined) i.urge = '';
+        if (i.narrative === undefined) i.narrative = '';
+        if (i.social === undefined) i.social = '';
+        if (i.pattern === undefined) i.pattern = 0;
+        if (i.futureGoal === undefined) i.futureGoal = '';
+        if (i.futureResources === undefined) i.futureResources = '';
+        if (i.futureObstacles === undefined) i.futureObstacles = '';
+        if (i.energy === undefined) i.energy = 5;
+        if (i.step1 === undefined) i.step1 = '';
+        if (i.step2 === undefined) i.step2 = '';
+        if (i.step3 === undefined) i.step3 = '';
+        if (i.futureInsights === undefined) i.futureInsights = '';
+        delete i.text;
+    });
+    connectionItems.forEach(c => {
+        if (c.scale === undefined) c.scale = 1.0;
+        if (c.opacity === undefined) c.opacity = 1.0;
+    });
+    const ids = new Set(intrusions.map(i => i.id));
+    connectionItems = connectionItems.filter(c => ids.has(c.sourceId) && (c.targetId === 'consciousness' || ids.has(c.targetId)));
+    intrusions.forEach(i => {
+        const conns = connectionItems.filter(c => (c.sourceId === i.id || c.targetId === i.id) && c.targetId !== 'consciousness');
+        i.connections = conns.map(c => c.sourceId === i.id ? c.targetId : c.sourceId);
+    });
+    document.getElementById('user-age-input').value = userAge;
+    applyLayout();
+    saveData();
+}
+
+function saveData() {
+    const data = { intrusions, connectionItems, userAge, mapLayout, consciousness };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+}
+
+function loadSessions() {
+    const raw = localStorage.getItem(SESSIONS_KEY);
+    if (raw) { try { sessions = JSON.parse(raw); } catch(e) { sessions = []; } } else { sessions = []; }
+}
+function saveSessions() { localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions)); }
+
+function initEmptyState() {
+    intrusions = [];
+    connectionItems = [];
+    userAge = 39;
+    mapLayout = { totalHeight: 500, futureHeight: 33.33, presentHeight: 33.33, pastHeight: 33.33 };
+    consciousness = {
+        description: '',
+        body: '',
+        grounding: 5,
+        observer: 5,
+        behaviors: [],
+        behaviorText: '',
+        intensity: 0,
+        anticipationIntensity: 0,
+        anticipationDescription: '',
+        x: 50,
+        y: 50,
+        scale: 1.0,
+        opacity: 1.0
+    };
+}
+
+function applyLayout() {
+    const container = document.getElementById('map-container');
+    container.style.height = mapLayout.totalHeight + 'px';
+    document.getElementById('zone-future').style.height = mapLayout.futureHeight + '%';
+    document.getElementById('zone-present').style.height = mapLayout.presentHeight + '%';
+    document.getElementById('zone-past').style.height = mapLayout.pastHeight + '%';
+    document.getElementById('zone-future').style.top = '0';
+    document.getElementById('zone-present').style.top = mapLayout.futureHeight + '%';
+    document.getElementById('zone-past').style.top = (mapLayout.futureHeight + mapLayout.presentHeight) + '%';
+    document.getElementById('divider-future-present').style.top = mapLayout.futureHeight + '%';
+    document.getElementById('divider-present-past').style.top = (mapLayout.futureHeight + mapLayout.presentHeight) + '%';
+}
+
+function getColorByIntensity(intensity) {
+    const normalized = (intensity + 10) / 20;
+    let r, g, b;
+    if (normalized < 0.5) {
+        const t = normalized / 0.5;
+        r = 239 - (239 - 250) * t;
+        g = 68 + (204 - 68) * t;
+        b = 68 - (68 - 21) * t;
+    } else {
+        const t = (normalized - 0.5) / 0.5;
+        r = 250 - (250 - 34) * t;
+        g = 204 + (197 - 204) * t;
+        b = 21 + (94 - 21) * t;
+    }
+    return `rgb(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)})`;
+}
+
+function toggleObserverMode() {
+    const checkbox = document.getElementById('observer-toggle-checkbox');
+    observerModeEnabled = checkbox.checked;
+    renderMap();
+}
+
+// ===== РЕНДЕР КАРТЫ (исправлено отображение текста) =====
+let dragStartPos = { x: 0, y: 0 };
+let isDragging = false;
+
+function renderMap() {
+    const container = document.getElementById('map-container');
+    const rect = container.getBoundingClientRect();
+    const width = rect.width || 600;
+    const height = rect.height || 500;
+
+    const circle = document.getElementById('consciousness-circle');
+    if (circle) {
+        if (observerModeEnabled) {
+            circle.style.display = 'flex';
+            const baseSize = 50;
+            const scale = consciousness.scale || 1.0;
+            const size = Math.min(Math.max(baseSize * scale, 20), 120);
+            circle.style.width = size + 'px';
+            circle.style.height = size + 'px';
+            circle.style.left = consciousness.x + '%';
+            circle.style.top = consciousness.y + '%';
+            circle.style.transform = 'translate(-50%, -50%)';
+            circle.style.background = consciousness.description ? 'radial-gradient(circle, #fcd34d, #d97706)' : 'radial-gradient(circle, #fbbf24, #d97706)';
+            circle.style.opacity = consciousness.opacity || 1.0;
+        } else {
+            circle.style.display = 'none';
+        }
+    }
+
+    const layer = document.getElementById('intrusions-layer');
+    layer.innerHTML = '';
+    intrusions.forEach(intr => {
+        const el = document.createElement('div');
+        el.className = 'intrusion-item';
+        el.dataset.id = intr.id;
+        const x = intr.x || 50;
+        const y = intr.y || 50;
+        el.style.left = x + '%';
+        el.style.top = y + '%';
+        el.style.transform = 'translate(-50%, -50%)';
+        el.style.background = getColorByIntensity(intr.intensity || 0);
+        el.style.opacity = intr.opacity || 1.0;
+
+        // Масштабирование размеров
+        const scale = intr.scale || 1.0;
+        const baseFont = 12;
+        const fontSize = Math.max(10, Math.min(22, baseFont * scale));
+        const padV = Math.max(6, Math.min(12, 6 * scale));
+        const padH = Math.max(12, Math.min(28, 12 * scale));
+        const maxWidth = Math.max(120, Math.min(320, 180 * scale));
+        const minWidth = Math.max(80, Math.min(180, 120 * scale));
+
+        el.style.fontSize = fontSize + 'px';
+        el.style.padding = padV + 'px ' + padH + 'px';
+        el.style.borderRadius = Math.min(Math.max(999 * scale, 12), 40) + 'px';
+        el.style.maxWidth = maxWidth + 'px';
+        el.style.minWidth = minWidth + 'px';
+
+        // Создаём структуру: название + значки
+        const titleSpan = document.createElement('span');
+        titleSpan.className = 'title-text';
+        titleSpan.textContent = intr.title;
+
+        // Значок интенсивности
+        const intBadge = document.createElement('span');
+        intBadge.className = 'intensity-badge';
+        intBadge.textContent = intr.intensity;
+
+        // Значок важности
+        const impBadge = document.createElement('span');
+        impBadge.className = 'importance-badge';
+        impBadge.title = 'Важность';
+        impBadge.textContent = '⭐' + (intr.importance !== undefined ? intr.importance : 5);
+
+        // Индикаторы источников
+        const srcIndicator = document.createElement('span');
+        srcIndicator.className = 'sources-indicator';
+        const colors = {
+            past: '#3b82f6',
+            present: '#22c55e',
+            future: '#f59e0b',
+            social: '#ef4444',
+            identity: '#d946ef'
+        };
+        const sources = intr.sources || [];
+        sources.forEach(s => {
+            const dot = document.createElement('span');
+            dot.style.background = colors[s] || '#94a3b8';
+            srcIndicator.appendChild(dot);
+        });
+
+        // Собираем всё в элемент
+        el.appendChild(titleSpan);
+        el.appendChild(intBadge);
+        el.appendChild(impBadge);
+        el.appendChild(srcIndicator);
+
+        // Обработчики событий
+        el.addEventListener('mousedown', (e) => onIntrusionMouseDown(e, intr.id));
+        el.addEventListener('touchstart', (e) => onIntrusionTouchStart(e, intr.id), { passive: false });
+        el.addEventListener('mouseup', (e) => onIntrusionMouseUp(e, intr.id));
+        el.addEventListener('touchend', (e) => onIntrusionTouchEnd(e, intr.id), { passive: false });
+        el.addEventListener('click', (e) => {
+            if (currentMode === 'connect') {
+                e.stopPropagation();
+                handleConnectClick(intr.id);
+            }
+        });
+
+        layer.appendChild(el);
+    });
+
+    drawConnections();
+    updateBalance();
+}
+
+// ===== ПЕРЕТАСКИВАНИЕ =====
+function onIntrusionMouseDown(e, id) {
+    if (currentMode !== 'select') return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    const rect = el.getBoundingClientRect();
+    const container = document.getElementById('map-container');
+    const containerRect = container.getBoundingClientRect();
+    dragData = {
+        id: id,
+        offsetX: e.clientX - rect.left,
+        offsetY: e.clientY - rect.top,
+        startX: e.clientX,
+        startY: e.clientY,
+        containerRect: containerRect,
+        el: el
+    };
+    dragStartPos = { x: e.clientX, y: e.clientY };
+    isDragging = false;
+    el.classList.add('dragging');
+    document.addEventListener('mousemove', onMouseMove);
+    document.addEventListener('mouseup', onMouseUp);
+}
+
+function onMouseMove(e) {
+    if (!dragData) return;
+    const dx = e.clientX - dragStartPos.x;
+    const dy = e.clientY - dragStartPos.y;
+    if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
+        isDragging = true;
+    }
+    const container = document.getElementById('map-container');
+    const rect = container.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * 100;
+    const y = ((e.clientY - rect.top) / rect.height) * 100;
+    const clampedX = Math.min(100, Math.max(0, x));
+    const clampedY = Math.min(100, Math.max(0, y));
+    const el = dragData.el;
+    el.style.left = clampedX + '%';
+    el.style.top = clampedY + '%';
+    const intr = intrusions.find(i => i.id === dragData.id);
+    if (intr) { intr.x = clampedX; intr.y = clampedY; }
+    drawConnections();
+}
+
+function onMouseUp(e) {
+    if (!dragData) return;
+    dragData.el.classList.remove('dragging');
+    if (!isDragging && currentMode === 'select') {
+        openEditModal(dragData.id);
+    }
+    saveData();
+    drawConnections();
+    dragData = null;
+    document.removeEventListener('mousemove', onMouseMove);
+    document.removeEventListener('mouseup', onMouseUp);
+}
+
+function onIntrusionTouchStart(e, id) {
+    if (currentMode !== 'select') return;
+    const touch = e.touches[0];
+    if (!touch) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    const rect = el.getBoundingClientRect();
+    const container = document.getElementById('map-container');
+    const containerRect = container.getBoundingClientRect();
+    dragData = {
+        id: id,
+        offsetX: touch.clientX - rect.left,
+        offsetY: touch.clientY - rect.top,
+        startX: touch.clientX,
+        startY: touch.clientY,
+        containerRect: containerRect,
+        el: el
+    };
+    dragStartPos = { x: touch.clientX, y: touch.clientY };
+    isDragging = false;
+    el.classList.add('dragging');
+    document.addEventListener('touchmove', onTouchMove, { passive: false });
+    document.addEventListener('touchend', onTouchEnd, { passive: false });
+}
+
+function onTouchMove(e) {
+    if (!dragData) return;
+    const touch = e.touches[0];
+    if (!touch) return;
+    const dx = touch.clientX - dragStartPos.x;
+    const dy = touch.clientY - dragStartPos.y;
+    if (Math.abs(dx) > 5 || Math.abs(dy) > 5) {
+        isDragging = true;
+    }
+    e.preventDefault();
+    const container = document.getElementById('map-container');
+    const rect = container.getBoundingClientRect();
+    const x = ((touch.clientX - rect.left) / rect.width) * 100;
+    const y = ((touch.clientY - rect.top) / rect.height) * 100;
+    const clampedX = Math.min(100, Math.max(0, x));
+    const clampedY = Math.min(100, Math.max(0, y));
+    const el = dragData.el;
+    el.style.left = clampedX + '%';
+    el.style.top = clampedY + '%';
+    const intr = intrusions.find(i => i.id === dragData.id);
+    if (intr) { intr.x = clampedX; intr.y = clampedY; }
+    drawConnections();
+}
+
+function onTouchEnd(e) {
+    if (!dragData) return;
+    dragData.el.classList.remove('dragging');
+    if (!isDragging && currentMode === 'select') {
+        openEditModal(dragData.id);
+    }
+    saveData();
+    drawConnections();
+    dragData = null;
+    document.removeEventListener('touchmove', onTouchMove);
+    document.removeEventListener('touchend', onTouchEnd);
+}
+
+// ===== РИСОВАНИЕ СВЯЗЕЙ =====
+function drawConnections() {
+    const container = document.getElementById('map-container');
+    const rect = container.getBoundingClientRect();
+    const width = rect.width || 600;
+    const height = rect.height || 400;
+
+    const svg = document.getElementById('connections-svg');
+    const defs = svg.querySelector('defs');
+    svg.innerHTML = '';
+    if (defs) svg.appendChild(defs);
+
+    const showSelfConnections = observerModeEnabled;
+
+    const cx = (consciousness.x / 100) * width;
+    const cy = (consciousness.y / 100) * height;
+    const selfRadius = Math.max(25, (consciousness.scale || 1) * 30);
+
+    function getEdgePoint(obj, fromX, fromY, radius) {
+        const dx = (obj.x / 100) * width - fromX;
+        const dy = (obj.y / 100) * height - fromY;
+        const len = Math.sqrt(dx*dx + dy*dy);
+        if (len < 0.001) {
+            return { x: (obj.x / 100) * width, y: (obj.y / 100) * height };
+        }
+        const scale = radius / len;
+        return {
+            x: fromX + dx * scale,
+            y: fromY + dy * scale
+        };
+    }
+
+    connectionItems.forEach(conn => {
+        let sourceId = conn.sourceId;
+        let targetId = conn.targetId;
+        let sourceObj, targetObj;
+        let sourceRadius, targetRadius;
+
+        if (sourceId === 'consciousness') {
+            sourceObj = consciousness;
+            sourceRadius = selfRadius;
+        } else {
+            sourceObj = intrusions.find(i => i.id === sourceId);
+            if (!sourceObj) return;
+            sourceRadius = Math.max(20, (sourceObj.scale || 1) * 25);
+        }
+
+        if (targetId === 'consciousness') {
+            targetObj = consciousness;
+            targetRadius = selfRadius;
+        } else {
+            targetObj = intrusions.find(i => i.id === targetId);
+            if (!targetObj) return;
+            targetRadius = Math.max(20, (targetObj.scale || 1) * 25);
+        }
+
+        const sx = (sourceObj.x / 100) * width;
+        const sy = (sourceObj.y / 100) * height;
+        const tx = (targetObj.x / 100) * width;
+        const ty = (targetObj.y / 100) * height;
+
+        if (sourceId === targetId) return;
+
+        const srcEdge = getEdgePoint(sourceObj, tx, ty, sourceRadius);
+        const tgtEdge = getEdgePoint(targetObj, sx, sy, targetRadius);
+
+        const dxLine = tgtEdge.x - srcEdge.x;
+        const dyLine = tgtEdge.y - srcEdge.y;
+        const lenLine = Math.sqrt(dxLine*dxLine + dyLine*dyLine);
+        if (lenLine < 0.5) return;
+
+        const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+        line.setAttribute('x1', srcEdge.x);
+        line.setAttribute('y1', srcEdge.y);
+        line.setAttribute('x2', tgtEdge.x);
+        line.setAttribute('y2', tgtEdge.y);
+        const isSelfConnection = (sourceId === 'consciousness' || targetId === 'consciousness');
+        line.setAttribute('class', isSelfConnection ? 'intrusion-to-consciousness' : 'connection-line');
+        if (!isSelfConnection) {
+            line.setAttribute('stroke', getColorByIntensity(conn.intensity || 0));
+        }
+        line.setAttribute('opacity', conn.opacity || 1.0);
+
+        const markerId = 'arrowhead_' + conn.id;
+        const marker = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
+        marker.setAttribute('id', markerId);
+        marker.setAttribute('markerWidth', '14');
+        marker.setAttribute('markerHeight', '10');
+        marker.setAttribute('refX', '12');
+        marker.setAttribute('refY', '5');
+        marker.setAttribute('orient', 'auto');
+        const polygon = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+        polygon.setAttribute('points', '0 0, 14 5, 0 10');
+        polygon.setAttribute('fill', isSelfConnection ? '#f97316' : '#8b5cf6');
+        marker.appendChild(polygon);
+        defs.appendChild(marker);
+        line.setAttribute('marker-end', 'url(#' + markerId + ')');
+
+        svg.appendChild(line);
+    });
+
+    // Узлы связей
+    const connectionsLayer = document.getElementById('connections-layer');
+    connectionsLayer.innerHTML = '';
+
+    connectionItems.forEach(conn => {
+        let x1, y1, x2, y2;
+        if (conn.targetId === 'consciousness') {
+            if (!showSelfConnections) return;
+            const src = intrusions.find(i => i.id === conn.sourceId);
+            if (!src) return;
+            x1 = (src.x / 100) * width;
+            y1 = (src.y / 100) * height;
+            x2 = cx;
+            y2 = cy;
+        } else if (conn.sourceId === 'consciousness') {
+            if (!showSelfConnections) return;
+            const target = intrusions.find(i => i.id === conn.targetId);
+            if (!target) return;
+            x1 = cx;
+            y1 = cy;
+            x2 = (target.x / 100) * width;
+            y2 = (target.y / 100) * height;
+        } else {
+            const i1 = intrusions.find(i => i.id === conn.sourceId);
+            const i2 = intrusions.find(i => i.id === conn.targetId);
+            if (!i1 || !i2) return;
+            x1 = (i1.x / 100) * width;
+            y1 = (i1.y / 100) * height;
+            x2 = (i2.x / 100) * width;
+            y2 = (i2.y / 100) * height;
+        }
+        const cxNode = (x1 + x2) / 2;
+        const cyNode = (y1 + y2) / 2;
+
+        const node = document.createElement('div');
+        node.className = 'connection-node';
+        node.style.left = cxNode + 'px';
+        node.style.top = cyNode + 'px';
+        node.dataset.connectionId = conn.id;
+
+        const intensity = conn.intensity || 0;
+        node.style.background = getColorByIntensity(intensity);
+        node.style.opacity = conn.opacity || 1.0;
+
+        const scale = conn.scale || 1.0;
+        const baseSize = 36;
+        const size = Math.min(Math.max(baseSize * scale, 18), 80);
+        const fontSize = Math.min(Math.max(12 * scale, 7), 24);
+        node.style.width = size + 'px';
+        node.style.height = size + 'px';
+        node.style.fontSize = fontSize + 'px';
+
+        let label = intensity.toString();
+        if (conn.title) label = conn.title.substring(0, 1) + label;
+        node.innerHTML = `<span class="conn-label">${label}</span>`;
+        node.title = conn.title ? `${conn.title} (${intensity})` : `Связь (${intensity})`;
+
+        node.addEventListener('click', function(e) {
+            e.stopPropagation();
+            openConnectionModal(conn.id);
+        });
+
+        connectionsLayer.appendChild(node);
+    });
+}
+
+function updateBalance() {
+    const total = intrusions.reduce((sum, i) => sum + (i.intensity || 0), 0);
+    document.getElementById('balance-total').textContent = total;
+    const max = 100;
+    const percent = Math.min(100, Math.max(0, ((total + max) / (2 * max)) * 100));
+    document.getElementById('balance-fill').style.width = percent + '%';
+}
+
+// ===== РЕЖИМЫ =====
+function setMode(mode) {
+    currentMode = mode;
+    document.querySelectorAll('.mode-btn').forEach(btn => btn.classList.remove('active'));
+    if (mode === 'select') {
+        document.getElementById('mode-select').classList.add('active');
+        document.getElementById('connect-status').classList.add('hidden');
+        document.getElementById('hint-text').textContent = 'Тап/клик по объекту — редактирование, перетаскивание — перемещение. Режим «Связь»: выберите объект, затем Я/self или другой объект.';
+        connectFirstId = null;
+    } else {
+        document.getElementById('mode-connect').classList.add('active');
+        document.getElementById('connect-status').classList.remove('hidden');
+        document.getElementById('connect-status').textContent = 'Выберите первый объект';
+        document.getElementById('hint-text').textContent = 'Кликните на объект, затем на Я/self или другой объект.';
+        connectFirstId = null;
+    }
+}
+
+function handleConnectClick(id) {
+    if (currentMode !== 'connect') return;
+    if (connectFirstId === null) {
+        connectFirstId = id;
+        const label = id === 'consciousness' ? 'Я/self' : 'объект';
+        document.getElementById('connect-status').textContent = `Выбран ${label}. Теперь выберите второй объект или Я/self`;
+        return;
+    }
+    const secondId = id;
+    if (connectFirstId === secondId) {
+        connectFirstId = null;
+        document.getElementById('connect-status').textContent = 'Выберите первый объект';
+        return;
+    }
+    const existing = connectionItems.find(c => (c.sourceId === connectFirstId && c.targetId === secondId) || (c.sourceId === secondId && c.targetId === connectFirstId));
+    if (existing) {
+        showNotice('Ошибка', 'Связь уже существует.');
+        connectFirstId = null;
+        document.getElementById('connect-status').textContent = 'Выберите первый объект';
+        return;
+    }
+    const newConn = {
+        id: 'conn_' + Date.now().toString(36) + Math.random().toString(36).substr(2,4),
+        sourceId: connectFirstId,
+        targetId: secondId,
+        title: '',
+        description: '',
+        intensity: 0,
+        scale: 1.0,
+        opacity: 1.0
+    };
+    connectionItems.push(newConn);
+    if (connectFirstId !== 'consciousness') {
+        const i1 = intrusions.find(i => i.id === connectFirstId);
+        if (i1 && !i1.connections.includes(secondId)) i1.connections.push(secondId);
+    }
+    if (secondId !== 'consciousness') {
+        const i2 = intrusions.find(i => i.id === secondId);
+        if (i2 && !i2.connections.includes(connectFirstId)) i2.connections.push(connectFirstId);
+    }
+    saveData();
+    drawConnections();
+    connectFirstId = null;
+    document.getElementById('connect-status').textContent = 'Выберите первый объект';
+    openConnectionModal(newConn.id);
+}
+
+// ===== МОДАЛКИ ОБЪЕКТОВ =====
+function openAddModal() {
+    document.getElementById('modal-title').textContent = 'Новый объект сознания';
+    document.getElementById('edit-id').value = '';
+    document.getElementById('inp-age').value = '';
+    document.getElementById('inp-title').value = '';
+    document.getElementById('inp-facts').value = '';
+    document.getElementById('inp-self-perception').value = '';
+    document.getElementById('inp-intensity').value = 0;
+    document.getElementById('sud-value-display').textContent = '0';
+    document.getElementById('inp-pattern').value = 0;
+    document.getElementById('pattern-value-display').textContent = '0';
+    document.getElementById('inp-importance').value = 5;
+    document.getElementById('importance-value-display').textContent = '5';
+    document.getElementById('inp-body').value = '';
+    document.getElementById('inp-affect').value = '';
+    document.getElementById('inp-cognition').value = '';
+    document.getElementById('inp-urge').value = '';
+    document.getElementById('inp-narrative').value = '';
+    document.getElementById('inp-social').value = '';
+    document.getElementById('inp-future-goal').value = '';
+    document.getElementById('inp-future-resources').value = '';
+    document.getElementById('inp-future-obstacles').value = '';
+    document.getElementById('inp-energy').value = 5;
+    document.getElementById('energy-value-display').textContent = '5';
+    document.getElementById('inp-step1').value = '';
+    document.getElementById('inp-step2').value = '';
+    document.getElementById('inp-step3').value = '';
+    document.getElementById('inp-future-insights').value = '';
+    document.getElementById('inp-scale').value = 1.0;
+    document.getElementById('scale-value-display').textContent = '1.0';
+    document.getElementById('inp-opacity').value = 100;
+    document.getElementById('opacity-value-display').textContent = '100%';
+    document.querySelectorAll('.source-radio').forEach(r => r.checked = false);
+    document.querySelector('.source-radio[value="present"]').checked = true;
+    document.getElementById('future-block').classList.add('hidden');
+    document.getElementById('connections-edit').classList.add('hidden');
+    document.getElementById('modal').classList.remove('hidden');
+    lucide.createIcons();
+    setTimeout(() => document.getElementById('inp-title').focus(), 50);
+}
+
+function openEditModal(id) {
+    const intr = intrusions.find(i => i.id === id);
+    if (!intr) return;
+    document.getElementById('modal-title').textContent = 'Редактирование объекта сознания';
+    document.getElementById('edit-id').value = id;
+    document.getElementById('inp-age').value = intr.age !== null ? intr.age : '';
+    document.getElementById('inp-title').value = intr.title || '';
+    document.getElementById('inp-facts').value = intr.facts || '';
+    document.getElementById('inp-self-perception').value = intr.selfPerception || '';
+    document.getElementById('inp-intensity').value = intr.intensity || 0;
+    document.getElementById('sud-value-display').textContent = intr.intensity || 0;
+    document.getElementById('inp-pattern').value = intr.pattern || 0;
+    document.getElementById('pattern-value-display').textContent = intr.pattern || 0;
+    document.getElementById('inp-importance').value = intr.importance !== undefined ? intr.importance : 5;
+    document.getElementById('importance-value-display').textContent = intr.importance !== undefined ? intr.importance : 5;
+    document.getElementById('inp-body').value = intr.body || '';
+    document.getElementById('inp-affect').value = intr.affect || '';
+    document.getElementById('inp-cognition').value = intr.cognition || '';
+    document.getElementById('inp-urge').value = intr.urge || '';
+    document.getElementById('inp-narrative').value = intr.narrative || '';
+    document.getElementById('inp-social').value = intr.social || '';
+    document.getElementById('inp-future-goal').value = intr.futureGoal || '';
+    document.getElementById('inp-future-resources').value = intr.futureResources || '';
+    document.getElementById('inp-future-obstacles').value = intr.futureObstacles || '';
+    document.getElementById('inp-energy').value = intr.energy !== undefined ? intr.energy : 5;
+    document.getElementById('energy-value-display').textContent = intr.energy !== undefined ? intr.energy : 5;
+    document.getElementById('inp-step1').value = intr.step1 || '';
+    document.getElementById('inp-step2').value = intr.step2 || '';
+    document.getElementById('inp-step3').value = intr.step3 || '';
+    document.getElementById('inp-future-insights').value = intr.futureInsights || '';
+    document.getElementById('inp-scale').value = intr.scale !== undefined ? intr.scale : 1.0;
+    document.getElementById('scale-value-display').textContent = intr.scale !== undefined ? intr.scale.toFixed(1) : '1.0';
+    const opacityVal = Math.round((intr.opacity || 1.0) * 100);
+    document.getElementById('inp-opacity').value = opacityVal;
+    document.getElementById('opacity-value-display').textContent = opacityVal + '%';
+
+    const sources = intr.sources || [];
+    document.querySelectorAll('.source-radio').forEach(r => {
+        r.checked = sources.includes(r.value);
+    });
+    if (sources.includes('future')) {
+        document.getElementById('future-block').classList.remove('hidden');
+    } else {
+        document.getElementById('future-block').classList.add('hidden');
+    }
+
+    const connContainer = document.getElementById('connections-edit');
+    connContainer.classList.remove('hidden');
+    const list = document.getElementById('connection-list-edit');
+    list.innerHTML = '';
+    if (intr.connections && intr.connections.length) {
+        intr.connections.forEach(targetId => {
+            const target = intrusions.find(i => i.id === targetId);
+            if (target) {
+                const chip = document.createElement('span');
+                chip.className = 'connection-chip';
+                chip.innerHTML = `${target.title} <button onclick="removeConnection('${id}','${targetId}')">✕</button>`;
+                list.appendChild(chip);
+            }
+        });
+    } else {
+        list.innerHTML = '<span class="text-[10px] text-slate-400">Нет связей</span>';
+    }
+    document.getElementById('modal').classList.remove('hidden');
+    lucide.createIcons();
+}
+
+function closeModal() {
+    document.getElementById('modal').classList.add('hidden');
+}
+
+function saveIntrusion() {
+    const id = document.getElementById('edit-id').value;
+    const age = document.getElementById('inp-age').value.trim() !== '' ? parseInt(document.getElementById('inp-age').value) : null;
+    const title = document.getElementById('inp-title').value.trim();
+    if (!title) { showNotice('Ошибка', 'Введите название'); return; }
+    const facts = document.getElementById('inp-facts').value.trim();
+    const selfPerception = document.getElementById('inp-self-perception').value.trim();
+    const intensity = parseInt(document.getElementById('inp-intensity').value) || 0;
+    const pattern = parseInt(document.getElementById('inp-pattern').value) || 0;
+    const importance = parseInt(document.getElementById('inp-importance').value) || 5;
+    const body = document.getElementById('inp-body').value.trim();
+    const affect = document.getElementById('inp-affect').value.trim();
+    const cognition = document.getElementById('inp-cognition').value.trim();
+    const urge = document.getElementById('inp-urge').value.trim();
+    const narrative = document.getElementById('inp-narrative').value.trim();
+    const social = document.getElementById('inp-social').value.trim();
+
+    const futureGoal = document.getElementById('inp-future-goal').value.trim();
+    const futureResources = document.getElementById('inp-future-resources').value.trim();
+    const futureObstacles = document.getElementById('inp-future-obstacles').value.trim();
+    const energy = parseInt(document.getElementById('inp-energy').value) || 5;
+    const step1 = document.getElementById('inp-step1').value.trim();
+    const step2 = document.getElementById('inp-step2').value.trim();
+    const step3 = document.getElementById('inp-step3').value.trim();
+    const futureInsights = document.getElementById('inp-future-insights').value.trim();
+    const scale = Math.min(2, Math.max(0.3, parseFloat(document.getElementById('inp-scale').value) || 1.0));
+    const opacity = parseInt(document.getElementById('inp-opacity').value) / 100;
+
+    const selectedRadio = document.querySelector('.source-radio:checked');
+    const sources = selectedRadio ? [selectedRadio.value] : ['present'];
+
+    const cx = consciousness.x || 50;
+    const cy = consciousness.y || 50;
+    const angle = Math.random() * 2 * Math.PI;
+    const dist = 15 + Math.random() * 20;
+    const newX = Math.min(95, Math.max(5, cx + Math.cos(angle) * dist));
+    const newY = Math.min(95, Math.max(5, cy + Math.sin(angle) * dist));
+
+    if (id) {
+        const intr = intrusions.find(i => i.id === id);
+        if (intr) {
+            intr.age = age;
+            intr.title = title;
+            intr.facts = facts;
+            intr.selfPerception = selfPerception;
+            intr.intensity = intensity;
+            intr.pattern = pattern;
+            intr.importance = importance;
+            intr.body = body;
+            intr.affect = affect;
+            intr.cognition = cognition;
+            intr.urge = urge;
+            intr.narrative = narrative;
+            intr.social = social;
+            intr.sources = sources;
+            intr.futureGoal = futureGoal;
+            intr.futureResources = futureResources;
+            intr.futureObstacles = futureObstacles;
+            intr.energy = energy;
+            intr.step1 = step1;
+            intr.step2 = step2;
+            intr.step3 = step3;
+            intr.futureInsights = futureInsights;
+            intr.scale = scale;
+            intr.opacity = opacity;
+        }
+    } else {
+        const newIntr = {
+            id: 'intr_' + Date.now().toString(36) + Math.random().toString(36).substr(2,4),
+            age, title, facts, selfPerception, intensity, pattern, importance, body, affect, cognition, urge, narrative, social,
+            sources,
+            futureGoal, futureResources, futureObstacles, energy, step1, step2, step3, futureInsights,
+            scale: scale,
+            opacity: opacity,
+            x: newX, y: newY, connections: []
+        };
+        intrusions.push(newIntr);
+        // НЕ создаём автоматическую связь с self
+    }
+    saveData(); closeModal(); renderMap(); lucide.createIcons();
+}
+
+function deleteCurrentIntrusion() {
+    const id = document.getElementById('edit-id').value;
+    if (!id) return;
+    showConfirm('Подтверждение', 'Удалить этот объект?', () => {
+        connectionItems = connectionItems.filter(c => c.sourceId !== id && c.targetId !== id);
+        intrusions.forEach(i => { i.connections = i.connections.filter(c => c !== id); });
+        intrusions = intrusions.filter(i => i.id !== id);
+        saveData(); closeModal(); renderMap(); lucide.createIcons();
+    });
+}
+
+function removeConnection(id, targetId) {
+    connectionItems = connectionItems.filter(c => !((c.sourceId === id && c.targetId === targetId) || (c.sourceId === targetId && c.targetId === id)));
+    const i1 = intrusions.find(i => i.id === id);
+    const i2 = intrusions.find(i => i.id === targetId);
+    if (i1) i1.connections = i1.connections.filter(c => c !== targetId);
+    if (i2) i2.connections = i2.connections.filter(c => c !== id);
+    saveData(); renderMap(); openEditModal(id);
+}
+
+function removeAllConnections() {
+    const id = document.getElementById('edit-id').value;
+    if (!id) return;
+    const intr = intrusions.find(i => i.id === id);
+    if (!intr) return;
+    showConfirm('Подтверждение', 'Удалить все связи этого объекта?', () => {
+        connectionItems = connectionItems.filter(c => c.sourceId !== id && c.targetId !== id);
+        intrusions.forEach(i => { i.connections = i.connections.filter(c => c !== id); });
+        intr.connections = [];
+        saveData(); renderMap(); openEditModal(id);
+    });
+}
+
+// ===== МОДАЛКА Я/SELF =====
+function openConsciousnessModal() {
+    document.getElementById('grounding-slider').value = consciousness.grounding !== undefined ? consciousness.grounding : 5;
+    document.getElementById('grounding-value').textContent = consciousness.grounding !== undefined ? consciousness.grounding : 5;
+    document.getElementById('observer-slider').value = consciousness.observer !== undefined ? consciousness.observer : 5;
+    document.getElementById('observer-value').textContent = consciousness.observer !== undefined ? consciousness.observer : 5;
+    document.getElementById('consciousness-scale-slider').value = consciousness.scale !== undefined ? consciousness.scale : 1.0;
+    document.getElementById('consciousness-scale-value').textContent = consciousness.scale !== undefined ? consciousness.scale.toFixed(1) : '1.0';
+    updateGroundingHint(consciousness.grounding !== undefined ? consciousness.grounding : 5);
+    updateObserverHint(consciousness.observer !== undefined ? consciousness.observer : 5);
+    document.getElementById('consciousness-modal').classList.remove('hidden');
+    lucide.createIcons();
+}
+
+function closeConsciousnessModal() {
+    document.getElementById('consciousness-modal').classList.add('hidden');
+}
+
+function saveConsciousness() {
+    consciousness.grounding = parseInt(document.getElementById('grounding-slider').value) || 0;
+    consciousness.observer = parseInt(document.getElementById('observer-slider').value) || 0;
+    consciousness.scale = Math.min(2, Math.max(0.3, parseFloat(document.getElementById('consciousness-scale-slider').value) || 1.0));
+    saveData(); closeConsciousnessModal(); renderMap();
+    showNotice('Успешно', 'Состояние Я/self сохранено.');
+}
+
+function updateGroundingHint(value) {
+    const hints = {
+        '0-3': 'Я полностью улетел в мысли/воспоминания. Плохо соображаю, что происходит вокруг прямо сейчас.',
+        '4-7': 'Я частично здесь, но меня постоянно утягивает в переживания.',
+        '8-10': 'Я полностью заземлен. Четко осознаю свои органы чувств, дыхание и пространство вокруг.'
+    };
+    let hint;
+    if (value <= 3) hint = hints['0-3'];
+    else if (value <= 7) hint = hints['4-7'];
+    else hint = hints['8-10'];
+    document.getElementById('grounding-hint').textContent = hint;
+}
+
+function updateObserverHint(value) {
+    const hints = {
+        '0-3': 'Я внутри шторма. Полностью слит со своими мыслями, проблемами и симптомами.',
+        '4-7': 'Я замечаю свои эмоции, но они все еще сильно на меня влияют.',
+        '8-10': 'Я — пространство, которое просто наблюдает за штормом с безопасного берега.'
+    };
+    let hint;
+    if (value <= 3) hint = hints['0-3'];
+    else if (value <= 7) hint = hints['4-7'];
+    else hint = hints['8-10'];
+    document.getElementById('observer-hint').textContent = hint;
+}
+
+// ===== МОДАЛКА СВЯЗЕЙ =====
+let currentConnectionId = null;
+
+function openConnectionModal(connectionId) {
+    const conn = connectionItems.find(c => c.id === connectionId);
+    if (!conn) return;
+    currentConnectionId = connectionId;
+    document.getElementById('edit-connection-id').value = conn.id;
+    document.getElementById('connection-title').value = conn.title || '';
+    document.getElementById('connection-description').value = conn.description || '';
+    document.getElementById('connection-intensity').value = conn.intensity || 0;
+    document.getElementById('conn-sud-display').textContent = conn.intensity || 0;
+    const opacityVal = Math.round((conn.opacity || 1.0) * 100);
+    document.getElementById('conn-opacity').value = opacityVal;
+    document.getElementById('conn-opacity-value').textContent = opacityVal + '%';
+    const deleteBtn = document.getElementById('connection-delete-btn');
+    deleteBtn.style.display = conn.targetId === 'consciousness' || conn.sourceId === 'consciousness' ? 'none' : 'block';
+    document.getElementById('connection-modal').classList.remove('hidden');
+    lucide.createIcons();
+}
+function closeConnectionModal() { document.getElementById('connection-modal').classList.add('hidden'); currentConnectionId = null; }
+function saveConnection() {
+    const id = document.getElementById('edit-connection-id').value;
+    const conn = connectionItems.find(c => c.id === id);
+    if (!conn) return;
+    conn.title = document.getElementById('connection-title').value.trim();
+    conn.description = document.getElementById('connection-description').value.trim();
+    conn.intensity = parseInt(document.getElementById('connection-intensity').value) || 0;
+    conn.opacity = parseInt(document.getElementById('conn-opacity').value) / 100;
+    saveData(); closeConnectionModal(); renderMap();
+}
+function deleteConnection() {
+    const id = document.getElementById('edit-connection-id').value;
+    if (!id) return;
+    showConfirm('Подтверждение', 'Удалить эту связь?', () => {
+        const conn = connectionItems.find(c => c.id === id);
+        if (!conn) return;
+        const i1 = intrusions.find(i => i.id === conn.sourceId);
+        const i2 = intrusions.find(i => i.id === conn.targetId);
+        if (i1) i1.connections = i1.connections.filter(c => c !== conn.targetId);
+        if (i2) i2.connections = i2.connections.filter(c => c !== conn.sourceId);
+        connectionItems = connectionItems.filter(c => c.id !== id);
+        saveData(); closeConnectionModal(); renderMap();
+    });
+}
+function reverseConnectionDirection() {
+    const id = document.getElementById('edit-connection-id').value;
+    const conn = connectionItems.find(c => c.id === id);
+    if (!conn) return;
+    const temp = conn.sourceId;
+    conn.sourceId = conn.targetId;
+    conn.targetId = temp;
+    intrusions.forEach(i => i.connections = []);
+    connectionItems.forEach(c => {
+        if (c.targetId !== 'consciousness' && c.sourceId !== 'consciousness') {
+            const src = intrusions.find(i => i.id === c.sourceId);
+            const tgt = intrusions.find(i => i.id === c.targetId);
+            if (src && tgt) {
+                if (!src.connections.includes(c.targetId)) src.connections.push(c.targetId);
+                if (!tgt.connections.includes(c.sourceId)) tgt.connections.push(c.sourceId);
+            }
+        }
+    });
+    saveData();
+    closeConnectionModal();
+    renderMap();
+    showNotice('Успешно', 'Направление связи изменено.');
+}
+
+// ===== КЛИНИЧЕСКИЕ ПРИМЕРЫ (ПОЛНЫЙ НАБОР) =====
+function getClinicalExamples() {
+    return {
+        ptsd: {
+            id: 'example_ptsd',
+            name: 'ПТСР (Посттравматическое стрессовое расстройство)',
+            description: 'Хроническая сверхбдительность, соматические флешбэки, избегание триггеров',
+            badge: '#травма',
+            badgeColor: 'bg-red-100 text-red-700',
+            data: {
+                intrusions: [
+                    { id: 'ex_ptsd_1', title: 'Авария', facts: 'ДТП на скользкой дороге, друг за рулём получил перелом ноги', selfPerception: 'Беспомощный наблюдатель', intensity: -8, pattern: 9, importance: 9, body: 'Ступор, холод в груди', affect: 'Страх', cognition: 'Я умру', urge: 'Замереть', narrative: 'Машина занесло, я не мог ничего сделать', social: 'Друг кричал от боли', sources: ['past'], x: 20, y: 75, age: 16, scale: 1.2, opacity: 1.0, connections: ['ex_ptsd_2', 'ex_ptsd_3'],
+                                futureGoal: '', futureResources: '', futureObstacles: '', energy: 5, step1: '', step2: '', step3: '', futureInsights: '' },
+                    { id: 'ex_ptsd_2', title: 'Агрессия отца', facts: 'Отец вернулся пьяным, кричал, швырял вещи', selfPerception: 'Мышонок в углу', intensity: -9, pattern: 10, importance: 10, body: 'Сжатие, задержка дыхания', affect: 'Ужас', cognition: 'Он убьёт меня', urge: 'Спрятаться', narrative: 'Я спрятался под столом и молился, чтобы он ушёл', social: 'Мать плакала в другой комнате', sources: ['past'], x: 35, y: 88, age: 8, scale: 1.6, opacity: 1.0, connections: ['ex_ptsd_1', 'ex_ptsd_3'],
+                                futureGoal: '', futureResources: '', futureObstacles: '', energy: 5, step1: '', step2: '', step3: '', futureInsights: '' },
+                    { id: 'ex_ptsd_3', title: 'Госпитализация без матери', facts: 'Пневмония в 2 года, маме не разрешали заходить в палату', selfPerception: 'Покинутый', intensity: -7, pattern: 8, importance: 8, body: 'Монотонный плач', affect: 'Одиночество', cognition: 'Меня бросили', urge: 'Плакать', narrative: 'Я лежал в больнице один, медсёстры не обращали внимания', social: 'Мать стояла за дверью и плакала', sources: ['past'], x: 55, y: 92, age: 2, scale: 1.3, opacity: 1.0, connections: ['ex_ptsd_1', 'ex_ptsd_2'],
+                                futureGoal: '', futureResources: '', futureObstacles: '', energy: 5, step1: '', step2: '', step3: '', futureInsights: '' },
+                    { id: 'ex_ptsd_4', title: 'Паническая атака в метро', facts: 'Мужчина задел плечом, поезд резко затормозил', selfPerception: 'Жертва', intensity: -8, pattern: 9, importance: 9, body: 'Озноб, спазм, гипервентиляция', affect: 'Паника', cognition: 'Я сейчас задохнусь', urge: 'Выбежать', narrative: 'Внезапно стало трудно дышать, сердце бешено стучало', social: 'Люди смотрели с недоумением', sources: ['present'], x: 45, y: 50, age: null, scale: 1.4, opacity: 1.0, connections: ['ex_ptsd_5'],
+                                futureGoal: '', futureResources: '', futureObstacles: '', energy: 5, step1: '', step2: '', step3: '', futureInsights: '' },
+                    { id: 'ex_ptsd_5', title: 'Страх повторения', facts: 'Избегание людных мест, постоянное сканирование пространства', selfPerception: 'Вечно настороженный', intensity: -7, pattern: 8, importance: 8, body: 'Напряжение в плечах', affect: 'Тревога', cognition: 'В любой момент может случиться катастрофа', urge: 'Убежать', narrative: 'Я постоянно оглядываюсь, проверяю выходы', social: 'Друзья говорят, что я слишком напряжён', sources: ['future', 'social'], x: 70, y: 20, age: null, scale: 1.5, opacity: 1.0, connections: ['ex_ptsd_4'],
+                                futureGoal: 'Научиться чувствовать себя в безопасности в общественных местах', futureResources: 'Дыхательные техники, поддержка друзей', futureObstacles: 'Страх, что паника повторится', energy: 4, step1: 'Каждый день выходить на улицу на 5 минут', step2: 'Использовать дыхание при первых признаках тревоги', step3: 'Поговорить с другом о своих страхах', futureInsights: 'Я понимаю, что моя реакция — это эхо прошлого, а не реальная угроза.' }
+                ],
+                connectionItems: [
+                    { id: 'conn_ptsd_1', sourceId: 'ex_ptsd_1', targetId: 'ex_ptsd_2', title: 'Общий страх', description: 'Страх неконтролируемых ситуаций', intensity: -7, scale: 1.2, opacity: 1.0 },
+                    { id: 'conn_ptsd_2', sourceId: 'ex_ptsd_1', targetId: 'ex_ptsd_3', title: 'Беспомощность', description: 'Чувство невозможности повлиять на события', intensity: -6, scale: 1.0, opacity: 1.0 },
+                    { id: 'conn_ptsd_3', sourceId: 'ex_ptsd_2', targetId: 'ex_ptsd_3', title: 'Брошенность', description: 'Ощущение, что близкие могут исчезнуть', intensity: -6, scale: 1.1, opacity: 1.0 },
+                    { id: 'conn_ptsd_4', sourceId: 'ex_ptsd_4', targetId: 'ex_ptsd_1', title: 'Флешбэк', description: 'Тело реагирует на триггер как на прошлую угрозу', intensity: -7, scale: 1.3, opacity: 1.0 },
+                    { id: 'conn_ptsd_5', sourceId: 'ex_ptsd_4', targetId: 'ex_ptsd_5', title: 'Избегание', description: 'Страх повторения запускает избегание', intensity: -6, scale: 1.0, opacity: 1.0 }
+                ],
+                userAge: 35,
+                mapLayout: { totalHeight: 500, futureHeight: 33.33, presentHeight: 33.33, pastHeight: 33.33 },
+                consciousness: {
+                    description: 'Постоянное сканирование пространства, ожидание опасности',
+                    body: 'Напряжение в шее, поверхностное дыхание',
+                    grounding: 4,
+                    observer: 3,
+                    behaviors: ['freeze', 'flight'],
+                    behaviorText: 'Хочется выбежать из помещения',
+                    intensity: -7,
+                    anticipationIntensity: 8,
+                    anticipationDescription: 'Ожидание, что случится что-то ужасное',
+                    x: 45,
+                    y: 45,
+                    scale: 1.3,
+                    opacity: 1.0
+                }
+            }
+        },
+        cptsd: {
+            id: 'example_cptsd',
+            name: 'КПТСР (Комплексное ПТСР)',
+            description: 'Длительная травма, нарушения идентичности, трудности с регуляцией',
+            badge: '#комплексная_травма',
+            badgeColor: 'bg-purple-100 text-purple-700',
+            data: {
+                intrusions: [
+                    { id: 'ex_cptsd_1', title: 'Эмоциональное насилие в семье', facts: 'Постоянная критика, унижение, обесценивание со стороны отца', selfPerception: 'Ничтожество', intensity: -9, pattern: 10, importance: 10, body: 'Сжатие в груди, ком в горле', affect: 'Стыд', cognition: 'Я ничтожество', urge: 'Исчезнуть', narrative: 'Отец каждый день говорил, что я ничего не стою', social: 'Мать молчала', sources: ['past'], x: 15, y: 80, age: 10, scale: 1.8, opacity: 1.0, connections: ['ex_cptsd_2', 'ex_cptsd_3'],
+                                futureGoal: '', futureResources: '', futureObstacles: '', energy: 5, step1: '', step2: '', step3: '', futureInsights: '' },
+                    { id: 'ex_cptsd_2', title: 'Буллинг в школе', facts: 'Одноклассники издевались, учителя не вмешивались', selfPerception: 'Изгой', intensity: -8, pattern: 9, importance: 9, body: 'Тремор, желание исчезнуть', affect: 'Страх', cognition: 'Я никому не нужен', urge: 'Спрятаться', narrative: 'Каждый день меня дразнили и били', social: 'Классный руководитель делал вид, что ничего не происходит', sources: ['past'], x: 30, y: 90, age: 13, scale: 1.4, opacity: 1.0, connections: ['ex_cptsd_1', 'ex_cptsd_3'],
+                                futureGoal: '', futureResources: '', futureObstacles: '', energy: 5, step1: '', step2: '', step3: '', futureInsights: '' },
+                    { id: 'ex_cptsd_3', title: 'Токсичные отношения во взрослом возрасте', facts: 'Партнёр обесценивал, контролировал, изолировал от друзей', selfPerception: 'Никчёмная', intensity: -8, pattern: 9, importance: 9, body: 'Спазм в животе, тошнота', affect: 'Злость и беспомощность', cognition: 'Я не справлюсь одна', urge: 'Сбежать', narrative: 'Он говорил, что без него я никто', social: 'Подруги перестали звонить', sources: ['past'], x: 50, y: 82, age: 25, scale: 1.6, opacity: 1.0, connections: ['ex_cptsd_1', 'ex_cptsd_2', 'ex_cptsd_4'],
+                                futureGoal: '', futureResources: '', futureObstacles: '', energy: 5, step1: '', step2: '', step3: '', futureInsights: '' },
+                    { id: 'ex_cptsd_4', title: 'Проблемы на работе', facts: 'Страх критики, перфекционизм, выгорание', selfPerception: 'Самозванец', intensity: -6, pattern: 7, importance: 8, body: 'Головная боль, зажатая челюсть', affect: 'Тревога', cognition: 'Меня уволят', urge: 'Работать ещё больше', narrative: 'Я боюсь ошибиться, проверяю всё по десять раз', social: 'Коллеги говорят, что я слишком напряжён', sources: ['present'], x: 50, y: 52, age: null, scale: 1.2, opacity: 1.0, connections: ['ex_cptsd_3', 'ex_cptsd_5'],
+                                futureGoal: '', futureResources: '', futureObstacles: '', energy: 5, step1: '', step2: '', step3: '', futureInsights: '' },
+                    { id: 'ex_cptsd_5', title: 'Отношения с партнёром', facts: 'Зависимость, страх быть покинутой, слияние', selfPerception: 'Растворившаяся', intensity: -7, pattern: 8, importance: 9, body: 'Трепет, учащённое сердцебиение', affect: 'Страх', cognition: 'Если он уйдёт, я умру', urge: 'Цепляться', narrative: 'Я постоянно проверяю его настроение, боюсь, что он меня бросит', social: 'Он говорит, что я слишком навязчива', sources: ['present', 'future'], x: 25, y: 45, age: null, scale: 1.5, opacity: 1.0, connections: ['ex_cptsd_4'],
+                                futureGoal: 'Научиться быть самостоятельной и не растворяться в другом', futureResources: 'Терапия, поддержка подруги', futureObstacles: 'Страх одиночества', energy: 3, step1: 'Записаться к психологу', step2: 'Каждый день уделять 15 минут себе', step3: 'Написать список своих желаний отдельно от партнёра', futureInsights: 'Я поняла, что моя ценность не зависит от другого человека.' }
+                ],
+                connectionItems: [
+                    { id: 'conn_cptsd_1', sourceId: 'ex_cptsd_1', targetId: 'ex_cptsd_2', title: 'Обесценивание', description: 'Везде воспринимается как недостаточная', intensity: -7, scale: 1.3, opacity: 1.0 },
+                    { id: 'conn_cptsd_2', sourceId: 'ex_cptsd_2', targetId: 'ex_cptsd_3', title: 'Повторение', description: 'Выбираю знакомые паттерны отношений', intensity: -7, scale: 1.2, opacity: 1.0 },
+                    { id: 'conn_cptsd_3', sourceId: 'ex_cptsd_3', targetId: 'ex_cptsd_4', title: 'Страх оценки', description: 'Постоянное ожидание критики', intensity: -6, scale: 1.0, opacity: 1.0 },
+                    { id: 'conn_cptsd_4', sourceId: 'ex_cptsd_3', targetId: 'ex_cptsd_5', title: 'Созависимость', description: 'Потеря себя в отношениях', intensity: -7, scale: 1.4, opacity: 1.0 }
+                ],
+                userAge: 32,
+                mapLayout: { totalHeight: 500, futureHeight: 33.33, presentHeight: 33.33, pastHeight: 33.33 },
+                consciousness: {
+                    description: 'Постоянное чувство стыда, ощущение дефектности',
+                    body: 'Напряжение в диафрагме, холодные руки',
+                    grounding: 3,
+                    observer: 2,
+                    behaviors: ['freeze', 'submit'],
+                    behaviorText: 'Хочется исчезнуть, стать незаметной',
+                    intensity: -8,
+                    anticipationIntensity: 9,
+                    anticipationDescription: 'Ожидание отвержения и критики',
+                    x: 40,
+                    y: 48,
+                    scale: 1.6,
+                    opacity: 1.0
+                }
+            }
+        },
+        depression: {
+            id: 'example_depression',
+            name: 'Депрессия',
+            description: 'Апатия, выученная беспомощность, потеря смысла',
+            badge: '#депрессия',
+            badgeColor: 'bg-blue-100 text-blue-700',
+            data: {
+                intrusions: [
+                    { id: 'ex_dep_1', title: 'Потеря работы', facts: 'Увольнение с работы, которая была смыслом жизни', selfPerception: 'Неудачник', intensity: -6, pattern: 7, importance: 7, body: 'Пустота в груди, тяжесть', affect: 'Грусть', cognition: 'Я никому не нужен', urge: 'Лежать', narrative: 'Меня уволили, теперь я никто', social: 'Коллеги даже не позвонили', sources: ['past'], x: 30, y: 75, age: 30, scale: 1.2, opacity: 1.0, connections: ['ex_dep_2', 'ex_dep_3'],
+                                futureGoal: '', futureResources: '', futureObstacles: '', energy: 5, step1: '', step2: '', step3: '', futureInsights: '' },
+                    { id: 'ex_dep_2', title: 'Разрыв отношений', facts: 'Партнёр ушёл, оставив чувство никчёмности', selfPerception: 'Никому не нужный', intensity: -7, pattern: 8, importance: 8, body: 'Холод, оцепенение', affect: 'Тоска', cognition: 'Меня нельзя любить', urge: 'Плакать', narrative: 'Он сказал, что я слишком тяжёлая', social: 'Подруги не понимают', sources: ['past'], x: 55, y: 80, age: 28, scale: 1.3, opacity: 1.0, connections: ['ex_dep_1', 'ex_dep_3'],
+                                futureGoal: '', futureResources: '', futureObstacles: '', energy: 5, step1: '', step2: '', step3: '', futureInsights: '' },
+                    { id: 'ex_dep_3', title: 'Детская неуспешность', facts: 'Постоянное сравнение с более успешным братом', selfPerception: 'Второсортный', intensity: -5, pattern: 6, importance: 6, body: 'Ноющая боль', affect: 'Зависть', cognition: 'Я всегда хуже', urge: 'Сдаться', narrative: 'Родители всегда хвалили брата', social: 'Брат получал призы, а я нет', sources: ['past'], x: 15, y: 88, age: 12, scale: 1.0, opacity: 1.0, connections: ['ex_dep_1', 'ex_dep_2'],
+                                futureGoal: '', futureResources: '', futureObstacles: '', energy: 5, step1: '', step2: '', step3: '', futureInsights: '' },
+                    { id: 'ex_dep_4', title: 'Апатия и изоляция', facts: 'Нет сил вставать с кровати, избегание людей', selfPerception: 'Пустота', intensity: -7, pattern: 8, importance: 8, body: 'Тяжесть во всём теле', affect: 'Безразличие', cognition: 'Всё бесполезно', urge: 'Ничего не делать', narrative: 'Я просто лежу и смотрю в потолок', social: 'Друзья перестали звать', sources: ['present'], x: 50, y: 50, age: null, scale: 1.5, opacity: 1.0, connections: ['ex_dep_5'],
+                                futureGoal: '', futureResources: '', futureObstacles: '', energy: 5, step1: '', step2: '', step3: '', futureInsights: '' },
+                    { id: 'ex_dep_5', title: 'Безнадёжность', facts: 'Мысль, что ничего не изменится, нет смысла что-то делать', selfPerception: 'Обречённый', intensity: -8, pattern: 9, importance: 9, body: 'Давление в груди', affect: 'Отчаяние', cognition: 'Я никогда не стану счастливым', urge: 'Сдаться', narrative: 'Я не вижу выхода', social: 'Никто не может помочь', sources: ['future'], x: 70, y: 18, age: null, scale: 1.4, opacity: 1.0, connections: ['ex_dep_4'],
+                                futureGoal: 'Найти маленькие радости и постепенно возвращать смысл', futureResources: 'Опыт преодоления в прошлом, поддержка психолога', futureObstacles: 'Самокритика, убеждение, что всё безнадёжно', energy: 2, step1: 'Вставать в одно и то же время', step2: 'Записывать одно приятное событие за день', step3: 'Позвонить старому другу', futureInsights: 'Я понял, что депрессия искажает восприятие, и надежда есть, даже если её не чувствуешь.' }
+                ],
+                connectionItems: [
+                    { id: 'conn_dep_1', sourceId: 'ex_dep_1', targetId: 'ex_dep_2', title: 'Потеря', description: 'Цепь потерь, обесценивающих личность', intensity: -6, scale: 1.0, opacity: 1.0 },
+                    { id: 'conn_dep_2', sourceId: 'ex_dep_2', targetId: 'ex_dep_3', title: 'Убеждение о себе', description: '«Я недостаточно хорош» в разных сферах', intensity: -5, scale: 1.0, opacity: 1.0 },
+                    { id: 'conn_dep_3', sourceId: 'ex_dep_4', targetId: 'ex_dep_5', title: 'Цикл', description: 'Апатия → безнадёжность → ещё больше апатии', intensity: -6, scale: 1.2, opacity: 1.0 }
+                ],
+                userAge: 35,
+                mapLayout: { totalHeight: 500, futureHeight: 33.33, presentHeight: 33.33, pastHeight: 33.33 },
+                consciousness: {
+                    description: 'Всё кажется серым и бессмысленным',
+                    body: 'Тяжесть, замедление движений',
+                    grounding: 2,
+                    observer: 2,
+                    behaviors: ['freeze'],
+                    behaviorText: 'Не хочется ничего делать',
+                    intensity: -8,
+                    anticipationIntensity: 6,
+                    anticipationDescription: 'Ожидание, что ничего хорошего не произойдёт',
+                    x: 50,
+                    y: 45,
+                    scale: 1.4,
+                    opacity: 1.0
+                }
+            }
+        },
+        anxiety: {
+            id: 'example_anxiety',
+            name: 'Генерализованное тревожное расстройство',
+            description: 'Хроническая тревога, катастрофизация, трудности с неопределённостью',
+            badge: '#тревога',
+            badgeColor: 'bg-amber-100 text-amber-700',
+            data: {
+                intrusions: [
+                    { id: 'ex_anx_1', title: 'Детская тревожность', facts: 'Беспокойные родители, страх сделать ошибку', selfPerception: 'Беспокойный ребёнок', intensity: -5, pattern: 6, importance: 7, body: 'Напряжение в плечах', affect: 'Страх', cognition: 'Я должен быть идеальным', urge: 'Проверять', narrative: 'Мама всегда переживала, и я тоже начал', social: 'Родители постоянно спрашивали, всё ли в порядке', sources: ['past'], x: 25, y: 78, age: 8, scale: 1.1, opacity: 1.0, connections: ['ex_anx_2', 'ex_anx_3'],
+                                futureGoal: '', futureResources: '', futureObstacles: '', energy: 5, step1: '', step2: '', step3: '', futureInsights: '' },
+                    { id: 'ex_anx_2', title: 'Школьная тревога', facts: 'Страх отвечать у доски, контрольные вызывали панику', selfPerception: 'Трусишка', intensity: -6, pattern: 7, importance: 8, body: 'Тремор, потные ладони', affect: 'Паника', cognition: 'Я провалюсь', urge: 'Сбежать', narrative: 'Перед каждой контрольной я не мог спать', social: 'Учителя говорили, что я слишком нервный', sources: ['past'], x: 45, y: 85, age: 14, scale: 1.2, opacity: 1.0, connections: ['ex_anx_1', 'ex_anx_3'],
+                                futureGoal: '', futureResources: '', futureObstacles: '', energy: 5, step1: '', step2: '', step3: '', futureInsights: '' },
+                    { id: 'ex_anx_3', title: 'Тревога о здоровье', facts: 'Постоянное сканирование симптомов, страх болезней', selfPerception: 'Ипохондрик', intensity: -7, pattern: 8, importance: 9, body: 'Учащённое сердцебиение', affect: 'Тревога', cognition: 'У меня рак', urge: 'Гуглить симптомы', narrative: 'Любая боль вызывает панику', social: 'Врачи говорят, что я здоров', sources: ['present', 'future'], x: 60, y: 45, age: null, scale: 1.5, opacity: 1.0, connections: ['ex_anx_4'],
+                                futureGoal: '', futureResources: '', futureObstacles: '', energy: 5, step1: '', step2: '', step3: '', futureInsights: '' },
+                    { id: 'ex_anx_4', title: 'Катастрофизация', facts: 'Любая мелкая проблема превращается в катастрофу', selfPerception: 'Вечно в панике', intensity: -7, pattern: 8, importance: 9, body: 'Холод, дрожь', affect: 'Ужас', cognition: 'Всё рухнет', urge: 'Избегать', narrative: 'Я представляю худшие сценарии', social: 'Близкие говорят, что я преувеличиваю', sources: ['future'], x: 75, y: 20, age: null, scale: 1.6, opacity: 1.0, connections: ['ex_anx_3'],
+                                futureGoal: 'Научиться справляться с неопределённостью и не катастрофизировать', futureResources: 'Дыхательные упражнения, опыт успешного преодоления в прошлом', futureObstacles: 'Привычка думать о худшем', energy: 4, step1: 'Каждое утро записывать 3 реальных факта дня', step2: 'При тревоге делать 5 глубоких вдохов', step3: 'Обсудить страхи с другом', futureInsights: 'Я осознал, что большинство моих катастроф не случаются, и я могу доверять реальности.' }
+                ],
+                connectionItems: [
+                    { id: 'conn_anx_1', sourceId: 'ex_anx_1', targetId: 'ex_anx_2', title: 'Формирование', description: 'Тревога закреплялась через школьный опыт', intensity: -5, scale: 1.0, opacity: 1.0 },
+                    { id: 'conn_anx_2', sourceId: 'ex_anx_2', targetId: 'ex_anx_3', title: 'Генерализация', description: 'Тревога распространилась на другие сферы', intensity: -6, scale: 1.1, opacity: 1.0 },
+                    { id: 'conn_anx_3', sourceId: 'ex_anx_3', targetId: 'ex_anx_4', title: 'Цикл', description: 'Тревога → катастрофизация → усиление тревоги', intensity: -7, scale: 1.3, opacity: 1.0 }
+                ],
+                userAge: 30,
+                mapLayout: { totalHeight: 500, futureHeight: 33.33, presentHeight: 33.33, pastHeight: 33.33 },
+                consciousness: {
+                    description: 'Постоянное чувство напряжения, ожидание опасности',
+                    body: 'Напряжение в челюсти, поверхностное дыхание',
+                    grounding: 3,
+                    observer: 3,
+                    behaviors: ['flight'],
+                    behaviorText: 'Хочется убежать, спрятаться',
+                    intensity: -7,
+                    anticipationIntensity: 9,
+                    anticipationDescription: 'Ожидание худшего во всём',
+                    x: 50,
+                    y: 45,
+                    scale: 1.4,
+                    opacity: 1.0
+                }
+            }
+        },
+        codependency: {
+            id: 'example_codependency',
+            name: 'Созависимость',
+            description: 'Слияние с другим, угадывание потребностей, страх отвержения',
+            badge: '#созависимость',
+            badgeColor: 'bg-pink-100 text-pink-700',
+            data: {
+                intrusions: [
+                    { id: 'ex_cod_1', title: 'Угадывание потребностей матери', facts: 'Мать была эмоционально нестабильной, я учился считывать её настроение', selfPerception: 'Ответственный за маму', intensity: -6, pattern: 7, importance: 8, body: 'Сжатие в груди', affect: 'Тревога', cognition: 'Я должен сделать её счастливой', urge: 'Ублажать', narrative: 'Я всегда знал, когда мама расстроена, и старался её отвлечь', social: 'Отец был холоден', sources: ['past'], x: 20, y: 80, age: 7, scale: 1.2, opacity: 1.0, connections: ['ex_cod_2', 'ex_cod_3'],
+                                futureGoal: '', futureResources: '', futureObstacles: '', energy: 5, step1: '', step2: '', step3: '', futureInsights: '' },
+                    { id: 'ex_cod_2', title: 'Страх отвержения', facts: 'Боялся, что меня покинут, если я не буду идеальным', selfPerception: 'Идеальный, чтобы быть любимым', intensity: -7, pattern: 8, importance: 9, body: 'Ком в горле', affect: 'Страх', cognition: 'Если я ошибусь, меня бросят', urge: 'Контролировать', narrative: 'Я всегда старался быть лучшим', social: 'Родители хвалили только за достижения', sources: ['past'], x: 40, y: 88, age: 12, scale: 1.5, opacity: 1.0, connections: ['ex_cod_1', 'ex_cod_3'],
+                                futureGoal: '', futureResources: '', futureObstacles: '', energy: 5, step1: '', step2: '', step3: '', futureInsights: '' },
+                    { id: 'ex_cod_3', title: 'Отношения с партнёром', facts: 'Растворение в партнёре, потеря себя, опека', selfPerception: 'Тень', intensity: -7, pattern: 8, importance: 9, body: 'Тепло в груди, но тревога', affect: 'Зависимость', cognition: 'Я не могу без него', urge: 'Слиться', narrative: 'Я делаю всё, чтобы ему было хорошо', social: 'Он говорит, что я слишком заботливая', sources: ['present'], x: 35, y: 50, age: null, scale: 1.6, opacity: 1.0, connections: ['ex_cod_4'],
+                                futureGoal: '', futureResources: '', futureObstacles: '', energy: 5, step1: '', step2: '', step3: '', futureInsights: '' },
+                    { id: 'ex_cod_4', title: 'Страх одиночества', facts: 'Готовность терпеть что угодно, лишь бы не остаться одной', selfPerception: 'Беспомощная без другого', intensity: -8, pattern: 9, importance: 10, body: 'Паника, холод', affect: 'Ужас', cognition: 'Я не выживу одна', urge: 'Цепляться', narrative: 'Я терпела измены и унижения, лишь бы он не ушёл', social: 'Подруги говорили, что я заслуживаю лучшего', sources: ['future'], x: 60, y: 22, age: null, scale: 1.7, opacity: 1.0, connections: ['ex_cod_3'],
+                                futureGoal: 'Научиться быть целостной и самодостаточной', futureResources: 'Терапия, книги о созависимости, поддержка подруг', futureObstacles: 'Страх одиночества, привычка спасать других', energy: 3, step1: 'Записаться на консультацию к психологу', step2: 'Каждый день делать что-то только для себя', step3: 'Написать список своих качеств вне отношений', futureInsights: 'Я поняла, что моя ценность не зависит от того, есть ли у меня партнёр.' }
+                ],
+                connectionItems: [
+                    { id: 'conn_cod_1', sourceId: 'ex_cod_1', targetId: 'ex_cod_2', title: 'Слияние', description: 'Чтобы быть в безопасности, нужно быть идеальным', intensity: -6, scale: 1.1, opacity: 1.0 },
+                    { id: 'conn_cod_2', sourceId: 'ex_cod_2', targetId: 'ex_cod_3', title: 'Повторение', description: 'Выбираю партнёров, где могу повторить паттерн', intensity: -6, scale: 1.2, opacity: 1.0 },
+                    { id: 'conn_cod_3', sourceId: 'ex_cod_3', targetId: 'ex_cod_4', title: 'Страх', description: 'Страх одиночества удерживает в нездоровых отношениях', intensity: -7, scale: 1.4, opacity: 1.0 }
+                ],
+                userAge: 34,
+                mapLayout: { totalHeight: 500, futureHeight: 33.33, presentHeight: 33.33, pastHeight: 33.33 },
+                consciousness: {
+                    description: 'Постоянное сканирование состояния другого, ожидание конфликта',
+                    body: 'Напряжение в диафрагме, поверхностное дыхание',
+                    grounding: 3,
+                    observer: 2,
+                    behaviors: ['submit'],
+                    behaviorText: 'Хочется сделать всё, чтобы другой не злился',
+                    intensity: -7,
+                    anticipationIntensity: 8,
+                    anticipationDescription: 'Страх, что партнёр уйдёт',
+                    x: 45,
+                    y: 45,
+                    scale: 1.5,
+                    opacity: 1.0
+                }
+            }
+        }
+    };
+}
+
+// ===== РЕНДЕР И ЗАГРУЗКА ПРИМЕРОВ =====
+function renderExamples() {
+    const container = document.getElementById('examples-list');
+    const empty = document.getElementById('examples-empty');
+    const examples = getClinicalExamples();
+    const keys = Object.keys(examples);
+    if (keys.length === 0) {
+        container.innerHTML = '';
+        empty.classList.remove('hidden');
+        return;
+    }
+    empty.classList.add('hidden');
+    container.innerHTML = keys.map(key => {
+        const ex = examples[key];
+        return `
+            <div class="example-card">
+                <div class="flex justify-between items-start border-b border-slate-200 pb-2">
+                    <div>
+                        <span class="badge ${ex.badgeColor}">${ex.badge}</span>
+                        <h3 class="font-black text-slate-800 text-sm mt-0.5">${ex.name}</h3>
+                    </div>
+                    <button onclick="loadExample('${key}')" class="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-xl font-bold text-[10px] uppercase tracking-wider transition flex items-center gap-1 shadow-sm">
+                        <i data-lucide="folder-open" class="w-3 h-3"></i> Открыть
+                    </button>
+                </div>
+                <p class="text-[10px] text-slate-500 font-medium mt-1.5 leading-relaxed">${ex.description}</p>
+                <div class="mt-1.5 flex gap-2 text-[9px] font-bold text-slate-400">
+                    <span>Объектов: ${ex.data.intrusions.length}</span>
+                    <span>Связей: ${ex.data.connectionItems ? ex.data.connectionItems.length : 0}</span>
+                    <span>Баланс: ${ex.data.intrusions.reduce((s,i) => s + i.intensity, 0)}</span>
+                </div>
+            </div>
+        `;
+    }).join('');
+    lucide.createIcons();
+}
+
+function loadExample(key) {
+    showConfirm('Загрузка', `Загрузить клинический пример "${getClinicalExamples()[key].name}"? Текущие данные будут заменены.`, () => {
+        const ex = getClinicalExamples()[key];
+        const d = ex.data;
+        intrusions = JSON.parse(JSON.stringify(d.intrusions));
+        connectionItems = JSON.parse(JSON.stringify(d.connectionItems || []));
+        userAge = d.userAge || 39;
+        mapLayout = d.mapLayout || { totalHeight: 500, futureHeight: 33.33, presentHeight: 33.33, pastHeight: 33.33 };
+        consciousness = JSON.parse(JSON.stringify(d.consciousness || { description: '', body: '', grounding: 5, observer: 5, behaviors: [], behaviorText: '', intensity: 0, anticipationIntensity: 0, anticipationDescription: '', x: 50, y: 50, scale: 1.0, opacity: 1.0 }));
+        document.getElementById('user-age-input').value = userAge;
+        document.getElementById('session-name-input').value = '';
+        saveData();
+        applyLayout();
+        renderMap();
+        switchTab('map');
+        showNotice('Успешно', `Пример "${ex.name}" загружен!`);
+    });
+}
+
+// ===== СОХРАНЕНИЕ КАРТЫ =====
+function saveCurrentSession() {
+    const nameInput = document.getElementById('session-name-input');
+    let name = nameInput.value.trim();
+    if (!name) {
+        showNotice('Ошибка', 'Введите название карты.');
+        return;
+    }
+
+    const existingIndex = sessions.findIndex(s => s.name.toLowerCase() === name.toLowerCase());
+    const sessionData = {
+        intrusions: JSON.parse(JSON.stringify(intrusions)),
+        connectionItems: JSON.parse(JSON.stringify(connectionItems)),
+        userAge: userAge,
+        mapLayout: JSON.parse(JSON.stringify(mapLayout)),
+        consciousness: JSON.parse(JSON.stringify(consciousness))
+    };
+
+    if (existingIndex !== -1) {
+        sessions[existingIndex].data = sessionData;
+        sessions[existingIndex].date = new Date().toLocaleString('ru-RU', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' });
+        saveSessions();
+        renderSessions();
+        showNotice('Успешно', `Карта "${name}" обновлена.`);
+    } else {
+        const session = {
+            id: Date.now(),
+            name: name,
+            date: new Date().toLocaleString('ru-RU', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' }),
+            data: sessionData
+        };
+        sessions.unshift(session);
+        saveSessions();
+        renderSessions();
+        showNotice('Успешно', `Новая карта "${name}" сохранена.`);
+    }
+}
+
+function loadSession(id) {
+    showConfirm('Загрузка', 'Загрузить эту концептуализацию? Текущие данные будут заменены.', () => {
+        const session = sessions.find(s => String(s.id) === String(id));
+        if (!session) return;
+        const d = session.data;
+        intrusions = d.intrusions;
+        connectionItems = d.connectionItems || [];
+        userAge = d.userAge || 39;
+        mapLayout = d.mapLayout || { totalHeight: 500, futureHeight: 33.33, presentHeight: 33.33, pastHeight: 33.33 };
+        consciousness = d.consciousness || { description: '', body: '', grounding: 5, observer: 5, behaviors: [], behaviorText: '', intensity: 0, anticipationIntensity: 0, anticipationDescription: '', x: 50, y: 50, scale: 1.0, opacity: 1.0 };
+        document.getElementById('user-age-input').value = userAge;
+        document.getElementById('session-name-input').value = session.name;
+        saveData();
+        applyLayout();
+        renderMap();
+        switchTab('map');
+        showNotice('Успешно', 'Концептуализация загружена.');
+    });
+}
+
+function renderSessions() {
+    const container = document.getElementById('sessions-list');
+    const empty = document.getElementById('sessions-empty');
+    if (!sessions.length) {
+        container.innerHTML = '';
+        empty.classList.remove('hidden');
+        document.getElementById('session-badge').textContent = '0';
+        return;
+    }
+    empty.classList.add('hidden');
+    document.getElementById('session-badge').textContent = sessions.length;
+    container.innerHTML = sessions.map(s => {
+        const totalBalance = s.data.intrusions.reduce((sum, i) => sum + (i.intensity || 0), 0);
+        const balanceColor = totalBalance < 0 ? 'text-rose-600 bg-rose-50' :
+                             totalBalance > 0 ? 'text-emerald-600 bg-emerald-50' :
+                             'text-slate-500 bg-slate-100';
+        const balanceLabel = totalBalance < 0 ? 'Дистресс' :
+                             totalBalance > 0 ? 'Ресурс' :
+                             'Нейтральный';
+        return `
+            <div class="session-card">
+                <div class="flex justify-between items-start border-b border-slate-100 pb-2">
+                    <div><h3 class="font-black text-slate-800 text-sm">${s.name}</h3><p class="text-[9px] text-slate-400 font-medium">${s.date}</p></div>
+                    <div class="flex gap-1">
+                        <button onclick="loadSession('${s.id}')" class="text-indigo-600 hover:bg-indigo-50 p-1 rounded-lg transition"><i data-lucide="folder-open" class="w-3.5 h-3.5"></i></button>
+                        <button onclick="deleteSession('${s.id}')" class="text-slate-400 hover:text-rose-600 p-1 rounded-lg transition"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                    </div>
+                </div>
+                <div class="mt-2 flex flex-wrap gap-1.5 text-[10px] font-medium">
+                    <span class="bg-slate-100 px-2 py-0.5 rounded-md">Объектов: ${s.data.intrusions.length}</span>
+                    <span class="bg-slate-100 px-2 py-0.5 rounded-md">Связей: ${s.data.connectionItems ? s.data.connectionItems.length : 0}</span>
+                    <span class="${balanceColor} px-2 py-0.5 rounded-md font-bold">Баланс: ${totalBalance} (${balanceLabel})</span>
+                </div>
+            </div>
+        `;
+    }).join('');
+    lucide.createIcons();
+}
+
+function deleteSession(id) {
+    showConfirm('Подтверждение', 'Удалить эту концептуализацию?', () => {
+        sessions = sessions.filter(s => String(s.id) !== String(id));
+        saveSessions();
+        renderSessions();
+    });
+}
+
+function clearAllSessions() {
+    showConfirm('Подтверждение', 'Удалить все сохранённые концептуализации?', () => {
+        sessions = [];
+        saveSessions();
+        renderSessions();
+    });
+}
+
+function switchTab(tab) {
+    const mapView = document.getElementById('view-map');
+    const sessionsView = document.getElementById('view-sessions');
+    const examplesView = document.getElementById('view-examples');
+    const instructionView = document.getElementById('view-instruction');
+    const tabMap = document.getElementById('tab-map');
+    const tabSessions = document.getElementById('tab-sessions');
+    const tabExamples = document.getElementById('tab-examples');
+    const tabInstruction = document.getElementById('tab-instruction');
+
+    [mapView, sessionsView, examplesView, instructionView].forEach(v => v.classList.add('hidden'));
+    [tabMap, tabSessions, tabExamples, tabInstruction].forEach(t => { t.classList.remove('tab-active'); t.classList.add('text-slate-400'); });
+
+    if (tab === 'map') {
+        mapView.classList.remove('hidden');
+        tabMap.classList.add('tab-active');
+        tabMap.classList.remove('text-slate-400');
+        renderMap();
+    } else if (tab === 'sessions') {
+        sessionsView.classList.remove('hidden');
+        tabSessions.classList.add('tab-active');
+        tabSessions.classList.remove('text-slate-400');
+        renderSessions();
+    } else if (tab === 'examples') {
+        examplesView.classList.remove('hidden');
+        tabExamples.classList.add('tab-active');
+        tabExamples.classList.remove('text-slate-400');
+        renderExamples();
+    } else if (tab === 'instruction') {
+        instructionView.classList.remove('hidden');
+        tabInstruction.classList.add('tab-active');
+        tabInstruction.classList.remove('text-slate-400');
+    }
+    lucide.createIcons();
+}
+
+function resetAll() {
+    showConfirm('Сброс карты', 'Очистить все данные текущей карты? Это действие необратимо.', () => {
+        initEmptyState();
+        saveData();
+        applyLayout();
+        renderMap();
+        lucide.createIcons();
+        showNotice('Готово', 'Карта очищена.');
+    });
+}
+
+// ===== БЭКАП =====
+function openBackupModal() {
+    const data = { intrusions, connectionItems, userAge, mapLayout, consciousness, sessions };
+    document.getElementById('backup-textarea').value = JSON.stringify(data, null, 2);
+    document.getElementById('backup-modal').classList.remove('hidden');
+    lucide.createIcons();
+}
+function closeBackupModal() { document.getElementById('backup-modal').classList.add('hidden'); }
+function copyBackup() { const ta = document.getElementById('backup-textarea'); ta.select(); document.execCommand('copy'); showNotice('Успешно', 'JSON скопирован в буфер обмена.'); }
+function downloadBackup() {
+    const data = document.getElementById('backup-textarea').value;
+    const blob = new Blob([data], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `backup_${new Date().toISOString().slice(0,10)}.json`;
+    document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+}
+function importBackup() {
+    const raw = document.getElementById('backup-textarea').value;
+    try {
+        const parsed = JSON.parse(raw);
+        if (!parsed.intrusions || !parsed.consciousness) throw new Error('Неверная структура');
+        showConfirm('Импорт', 'Импортировать данные? Текущие данные будут перезаписаны.', () => {
+            intrusions = parsed.intrusions;
+            connectionItems = parsed.connectionItems || [];
+            userAge = parsed.userAge || 39;
+            mapLayout = parsed.mapLayout || { totalHeight: 500, futureHeight: 33.33, presentHeight: 33.33, pastHeight: 33.33 };
+            consciousness = parsed.consciousness;
+            if (parsed.sessions) sessions = parsed.sessions;
+            document.getElementById('user-age-input').value = userAge;
+            saveData();
+            saveSessions();
+            applyLayout();
+            renderMap();
+            renderSessions();
+            closeBackupModal();
+            showNotice('Успешно', 'Данные импортированы.');
+        });
+    } catch(e) { showNotice('Ошибка', 'Неверный JSON'); }
+}
+
+// ===== ПЕРЕМЕЩЕНИЕ Я/SELF =====
+function initConsciousnessDrag() {
+    const circle = document.getElementById('consciousness-circle');
+    if (!circle) return;
+    circle.removeEventListener('mousedown', onConsciousnessMouseDown);
+    circle.removeEventListener('touchstart', onConsciousnessTouchStart);
+    circle.removeEventListener('click', onConsciousnessClick);
+    circle.addEventListener('mousedown', onConsciousnessMouseDown);
+    circle.addEventListener('touchstart', onConsciousnessTouchStart, { passive: false });
+    circle.addEventListener('click', onConsciousnessClick);
+}
+
+let consciousnessStartX = 0, consciousnessStartY = 0;
+
+function onConsciousnessMouseDown(e) {
+    if (currentMode !== 'select' || !observerModeEnabled) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    const rect = el.getBoundingClientRect();
+    const container = document.getElementById('map-container');
+    const containerRect = container.getBoundingClientRect();
+    consciousnessDragData = {
+        offsetX: e.clientX - rect.left,
+        offsetY: e.clientY - rect.top,
+        containerRect: containerRect,
+        el: el
+    };
+    consciousnessStartX = e.clientX;
+    consciousnessStartY = e.clientY;
+    isConsciousnessDragging = false;
+    el.classList.add('dragging');
+    document.addEventListener('mousemove', onConsciousnessMouseMove);
+    document.addEventListener('mouseup', onConsciousnessMouseUp);
+}
+function onConsciousnessMouseMove(e) {
+    if (!consciousnessDragData) return;
+    const dx = e.clientX - consciousnessStartX;
+    const dy = e.clientY - consciousnessStartY;
+    if (Math.abs(dx) > 5 || Math.abs(dy) > 5) isConsciousnessDragging = true;
+    const container = document.getElementById('map-container');
+    const rect = container.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * 100;
+    const y = ((e.clientY - rect.top) / rect.height) * 100;
+    const clampedX = Math.min(100, Math.max(0, x));
+    const clampedY = Math.min(100, Math.max(0, y));
+    consciousness.x = clampedX;
+    consciousness.y = clampedY;
+    const el = consciousnessDragData.el;
+    el.style.left = clampedX + '%';
+    el.style.top = clampedY + '%';
+    drawConnections();
+}
+function onConsciousnessMouseUp(e) {
+    if (!consciousnessDragData) return;
+    consciousnessDragData.el.classList.remove('dragging');
+    if (!isConsciousnessDragging && currentMode === 'select' && observerModeEnabled) {
+        openConsciousnessModal();
+    }
+    saveData();
+    drawConnections();
+    consciousnessDragData = null;
+    document.removeEventListener('mousemove', onConsciousnessMouseMove);
+    document.removeEventListener('mouseup', onConsciousnessMouseUp);
+}
+function onConsciousnessTouchStart(e) {
+    if (currentMode !== 'select' || !observerModeEnabled) return;
+    const touch = e.touches[0];
+    if (!touch) return;
+    e.preventDefault();
+    const el = e.currentTarget;
+    const rect = el.getBoundingClientRect();
+    const container = document.getElementById('map-container');
+    const containerRect = container.getBoundingClientRect();
+    consciousnessDragData = {
+        offsetX: touch.clientX - rect.left,
+        offsetY: touch.clientY - rect.top,
+        containerRect: containerRect,
+        el: el
+    };
+    consciousnessStartX = touch.clientX;
+    consciousnessStartY = touch.clientY;
+    isConsciousnessDragging = false;
+    el.classList.add('dragging');
+    document.addEventListener('touchmove', onConsciousnessTouchMove, { passive: false });
+    document.addEventListener('touchend', onConsciousnessTouchEnd, { passive: false });
+}
+function onConsciousnessTouchMove(e) {
+    if (!consciousnessDragData) return;
+    e.preventDefault();
+    const touch = e.touches[0];
+    if (!touch) return;
+    const dx = touch.clientX - consciousnessStartX;
+    const dy = touch.clientY - consciousnessStartY;
+    if (Math.abs(dx) > 5 || Math.abs(dy) > 5) isConsciousnessDragging = true;
+    const container = document.getElementById('map-container');
+    const rect = container.getBoundingClientRect();
+    const x = ((touch.clientX - rect.left) / rect.width) * 100;
+    const y = ((touch.clientY - rect.top) / rect.height) * 100;
+    const clampedX = Math.min(100, Math.max(0, x));
+    const clampedY = Math.min(100, Math.max(0, y));
+    consciousness.x = clampedX;
+    consciousness.y = clampedY;
+    const el = consciousnessDragData.el;
+    el.style.left = clampedX + '%';
+    el.style.top = clampedY + '%';
+    drawConnections();
+}
+function onConsciousnessTouchEnd(e) {
+    if (!consciousnessDragData) return;
+    consciousnessDragData.el.classList.remove('dragging');
+    if (!isConsciousnessDragging && currentMode === 'select' && observerModeEnabled) {
+        openConsciousnessModal();
+    }
+    saveData();
+    drawConnections();
+    consciousnessDragData = null;
+    document.removeEventListener('touchmove', onConsciousnessTouchMove);
+    document.removeEventListener('touchend', onConsciousnessTouchEnd);
+}
+function onConsciousnessClick(e) {
+    if (currentMode === 'connect') {
+        e.stopPropagation();
+        handleConnectClick('consciousness');
+    }
+}
+
+// ===== РАЗДЕЛИТЕЛИ =====
+function initZoneDividers() {
+    const divider1 = document.getElementById('divider-future-present');
+    const divider2 = document.getElementById('divider-present-past');
+    divider1.addEventListener('mousedown', (e) => startDividerDrag(e, 'future-present'));
+    divider2.addEventListener('mousedown', (e) => startDividerDrag(e, 'present-past'));
+    divider1.addEventListener('touchstart', (e) => startDividerDrag(e, 'future-present'), { passive: false });
+    divider2.addEventListener('touchstart', (e) => startDividerDrag(e, 'present-past'), { passive: false });
+}
+function startDividerDrag(e, type) {
+    e.preventDefault();
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    const container = document.getElementById('map-container');
+    const rect = container.getBoundingClientRect();
+    const startY = clientY;
+    const startPos = type === 'future-present' ? mapLayout.futureHeight : mapLayout.futureHeight + mapLayout.presentHeight;
+    dividerDragData = { type, startY, startPos, rect };
+    document.addEventListener('mousemove', onDividerMove);
+    document.addEventListener('touchmove', onDividerMove, { passive: false });
+    document.addEventListener('mouseup', endDividerDrag);
+    document.addEventListener('touchend', endDividerDrag);
+    const el = type === 'future-present' ? document.getElementById('divider-future-present') : document.getElementById('divider-present-past');
+    el.classList.add('active');
+}
+function onDividerMove(e) {
+    if (!dividerDragData) return;
+    e.preventDefault();
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    const { type, startY, startPos, rect } = dividerDragData;
+    const deltaY = (clientY - startY) / rect.height * 100;
+    let newPos = startPos + deltaY;
+    newPos = Math.max(5, Math.min(95, newPos));
+    if (type === 'future-present') {
+        const future = Math.max(5, Math.min(90, newPos));
+        const remaining = 100 - future;
+        mapLayout.futureHeight = future;
+        mapLayout.presentHeight = remaining / 2;
+        mapLayout.pastHeight = remaining / 2;
+    } else if (type === 'present-past') {
+        const total = Math.max(10, Math.min(95, newPos));
+        const future = mapLayout.futureHeight;
+        const present = total - future;
+        const past = 100 - total;
+        if (present < 5 || past < 5) return;
+        mapLayout.presentHeight = present;
+        mapLayout.pastHeight = past;
+    }
+    applyLayout();
+    saveData();
+    renderMap();
+}
+function endDividerDrag(e) {
+    if (dividerDragData) {
+        const el = dividerDragData.type === 'future-present' ? document.getElementById('divider-future-present') : document.getElementById('divider-present-past');
+        el.classList.remove('active');
+        dividerDragData = null;
+    }
+    document.removeEventListener('mousemove', onDividerMove);
+    document.removeEventListener('touchmove', onDividerMove);
+    document.removeEventListener('mouseup', endDividerDrag);
+    document.removeEventListener('touchend', endDividerDrag);
+}
+function initResizeHandle() {
+    const handle = document.getElementById('resize-handle');
+    handle.addEventListener('mousedown', startResize);
+    handle.addEventListener('touchstart', startResize, { passive: false });
+}
+function startResize(e) {
+    e.preventDefault();
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    const container = document.getElementById('map-container');
+    const rect = container.getBoundingClientRect();
+    resizeDragData = { startY: clientY, startHeight: mapLayout.totalHeight, rect };
+    document.addEventListener('mousemove', onResizeMove);
+    document.addEventListener('touchmove', onResizeMove, { passive: false });
+    document.addEventListener('mouseup', endResize);
+    document.addEventListener('touchend', endResize);
+    handle.style.opacity = '0.5';
+}
+function onResizeMove(e) {
+    if (!resizeDragData) return;
+    e.preventDefault();
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    const { startY, startHeight, rect } = resizeDragData;
+    const deltaY = clientY - startY;
+    let newHeight = startHeight + deltaY;
+    newHeight = Math.max(300, Math.min(1200, newHeight));
+    mapLayout.totalHeight = newHeight;
+    document.getElementById('map-container').style.height = newHeight + 'px';
+    saveData();
+    renderMap();
+}
+function endResize(e) {
+    if (resizeDragData) {
+        document.getElementById('resize-handle').style.opacity = '1';
+        resizeDragData = null;
+    }
+    document.removeEventListener('mousemove', onResizeMove);
+    document.removeEventListener('touchmove', onResizeMove);
+    document.removeEventListener('mouseup', endResize);
+    document.removeEventListener('touchend', endResize);
+}
+
+// ===== ИНИЦИАЛИЗАЦИЯ =====
+document.addEventListener('DOMContentLoaded', function() {
+    loadData();
+    loadSessions();
+    renderMap();
+    renderSessions();
+    renderExamples();
+    setMode('select');
+    initConsciousnessDrag();
+    initZoneDividers();
+    initResizeHandle();
+
+    // Синхронизация ползунков
+    const sudSlider = document.getElementById('inp-intensity');
+    const sudDisplay = document.getElementById('sud-value-display');
+    sudSlider.addEventListener('input', function() { sudDisplay.textContent = this.value; });
+
+    const patternSlider = document.getElementById('inp-pattern');
+    const patternDisplay = document.getElementById('pattern-value-display');
+    patternSlider.addEventListener('input', function() { patternDisplay.textContent = this.value; });
+
+    const importanceSlider = document.getElementById('inp-importance');
+    const importanceDisplay = document.getElementById('importance-value-display');
+    importanceSlider.addEventListener('input', function() { importanceDisplay.textContent = this.value; });
+
+    const energySlider = document.getElementById('inp-energy');
+    const energyDisplay = document.getElementById('energy-value-display');
+    energySlider.addEventListener('input', function() { energyDisplay.textContent = this.value; });
+
+    const scaleSlider = document.getElementById('inp-scale');
+    const scaleDisplay = document.getElementById('scale-value-display');
+    scaleSlider.addEventListener('input', function() {
+        scaleDisplay.textContent = parseFloat(this.value).toFixed(1);
+    });
+
+    const consciousnessScaleSlider = document.getElementById('consciousness-scale-slider');
+    const consciousnessScaleDisplay = document.getElementById('consciousness-scale-value');
+    consciousnessScaleSlider.addEventListener('input', function() {
+        consciousnessScaleDisplay.textContent = parseFloat(this.value).toFixed(1);
+    });
+
+    const opacitySlider = document.getElementById('inp-opacity');
+    const opacityDisplay = document.getElementById('opacity-value-display');
+    opacitySlider.addEventListener('input', function() {
+        opacityDisplay.textContent = this.value + '%';
+    });
+
+    const connOpacitySlider = document.getElementById('conn-opacity');
+    const connOpacityDisplay = document.getElementById('conn-opacity-value');
+    connOpacitySlider.addEventListener('input', function() {
+        connOpacityDisplay.textContent = this.value + '%';
+    });
+
+    const connSudSlider = document.getElementById('connection-intensity');
+    const connSudDisplay = document.getElementById('conn-sud-display');
+    connSudSlider.addEventListener('input', function() { connSudDisplay.textContent = this.value; });
+
+    document.querySelectorAll('.source-radio').forEach(radio => {
+        radio.addEventListener('change', function() {
+            const futureBlock = document.getElementById('future-block');
+            if (this.value === 'future') {
+                futureBlock.classList.remove('hidden');
+            } else {
+                futureBlock.classList.add('hidden');
+            }
+        });
+    });
+
+    const groundingSlider = document.getElementById('grounding-slider');
+    const groundingValue = document.getElementById('grounding-value');
+    groundingSlider.addEventListener('input', function() {
+        const val = parseInt(this.value);
+        groundingValue.textContent = val;
+        updateGroundingHint(val);
+    });
+    const observerSlider = document.getElementById('observer-slider');
+    const observerValue = document.getElementById('observer-value');
+    observerSlider.addEventListener('input', function() {
+        const val = parseInt(this.value);
+        observerValue.textContent = val;
+        updateObserverHint(val);
+    });
+
+    let resizeTimer;
+    window.addEventListener('resize', function() {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => drawConnections(), 200);
+    });
+    lucide.createIcons();
+    console.log('Картограф сознания загружен (исправлено отображение текста)');
+});
+</script>
+</body>
+</html>
